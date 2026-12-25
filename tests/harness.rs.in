@@ -2,12 +2,22 @@
 fn read_sum<'a>(it: &mut impl Iterator<Item = &'a str>) -> SumN {
     let mut nx = || it.next().unwrap().parse::<u32>().unwrap();
     let (points, bound, cells) = (nx(), nx(), nx());
-    SumN { points, bound, kids: (0..16).map(|c| if cells >> c & 1 == 1 { Some(read_choice(it)) } else { None }).collect() }
+    SumN { points, bound, kids: (0..16).map(|c| if cells >> c & 1 == 1 { Some(Rc::new(read_choice(it))) } else { None }).collect() }
 }
 fn read_choice<'a>(it: &mut impl Iterator<Item = &'a str>) -> ChoiceN {
     let mut nx = || it.next().unwrap().parse::<u32>().unwrap();
     let (bound, letters) = (nx(), nx());
-    ChoiceN { bound, kids: (0..32 - letters.leading_zeros()).map(|l| if letters >> l & 1 == 1 { Some(read_sum(it)) } else { None }).collect() }
+    ChoiceN { bound, kids: (0..32 - letters.leading_zeros()).map(|l| if letters >> l & 1 == 1 { Some(Rc::new(read_sum(it))) } else { None }).collect() }
+}
+// Same format as dump.cc.
+fn dump_sum(s: &SumN, out: &mut String) {
+    let cells: u32 = s.kids.iter().enumerate().filter(|(_, k)| k.is_some()).map(|(i, _)| 1 << i).sum();
+    out.push_str(&format!("{} {} {}\n", s.points, s.bound, cells));
+    for c in s.kids.iter().flatten() {
+        let letters: u32 = c.kids.iter().enumerate().filter(|(_, k)| k.is_some()).map(|(i, _)| 1 << i).sum();
+        out.push_str(&format!("{} {}\n", c.bound, letters));
+        for s in c.kids.iter().flatten() { dump_sum(s, out); }
+    }
 }
 fn brute(s: &SumN, b: &[usize]) -> u32 { s.points + s.kids.iter().enumerate().map(|(c, k)| k.as_ref().and_then(|k| k.kids.get(b[c])).and_then(|x| x.as_ref()).map_or(0, |x| brute(x, b))).sum::<u32>() }
 fn main() {
@@ -17,10 +27,23 @@ fn main() {
     let class: Vec<usize> = cells.iter().map(|c| c.len()).collect();
     let cutoff: u32 = a[4].parse().unwrap();
     let text = std::fs::read_to_string(&a[1]).unwrap();
-    let root = read_sum(&mut text.split_whitespace());
-    let out = orderly_bound(&root, &order, &class, cutoff, Ghost::assume_new());
-    let mut lines: Vec<String> = out.iter().map(|f| format!("{} {}", f.bound, f.board.iter().zip(&cells).map(|(&l, c)| c[l] as char).collect::<String>())).collect();
-    lines.sort();
+    let root = Rc::new(read_sum(&mut text.split_whitespace()));
+
+    let mut forced = String::new();
+    for l in 0..class[order[0]] {
+        let one = force_cell(&root, order[0], l, Ghost::assume_new());
+        dump_sum(&one, &mut forced);
+        dump_sum(&force_cell(&one, order[1], 0, Ghost::assume_new()), &mut forced);
+    }
+    assert!(forced == std::fs::read_to_string(&a[5]).unwrap());
+    eprintln!("forced trees match C++: {} nodes", forced.lines().count());
+
+    let show = |out: Vec<Found>| { let mut lines: Vec<String> = out.iter().map(|f| format!("{} {}", f.bound, f.board.iter().zip(&cells).map(|(&l, c)| c[l] as char).collect::<String>())).collect(); lines.sort(); lines };
+    let lines = show(orderly_bound(&root, &order, &class, cutoff, Ghost::assume_new()));
+    // Force everything, force some cells, and force none.
+    for switchover in [0, root.bound / 2, root.bound] {
+        assert!(show(break_tree(&root, &order, &class, cutoff, switchover, Ghost::assume_new())) == lines, "switchover {switchover}");
+    }
     let n: usize = class.iter().product();
     let mut all = vec![];
     for mut i in 0..n {

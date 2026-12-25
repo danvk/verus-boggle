@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use vstd::prelude::*;
 verus! {
 
@@ -381,21 +382,21 @@ proof fn one_stack_le(ss: Stacks, cell: nat, n: nat)
 
 // ---------------------------------------------------------------------------
 // Executable code. Each node caches its bound.
-pub struct SumN { pub points: u32, pub bound: u32, pub kids: Vec<Option<ChoiceN>> }
-pub struct ChoiceN { pub bound: u32, pub kids: Vec<Option<SumN>> }
+pub struct SumN { pub points: u32, pub bound: u32, pub kids: Vec<Option<Rc<ChoiceN>>> }
+pub struct ChoiceN { pub bound: u32, pub kids: Vec<Option<Rc<SumN>>> }
 
 pub open spec fn sv(s: SumN) -> Sum decreases s {
-    Sum { points: s.points as nat, kids: Seq::new(s.kids@.len(), |i: int| if 0 <= i < s.kids@.len() { match s.kids@[i] { None => None, Some(c) => Some(cv(c)) } } else { None }) }
+    Sum { points: s.points as nat, kids: Seq::new(s.kids@.len(), |i: int| if 0 <= i < s.kids@.len() { match s.kids@[i] { None => None, Some(c) => Some(cv(*c)) } } else { None }) }
 }
 pub open spec fn cv(c: ChoiceN) -> Choice decreases c {
-    Choice { kids: Seq::new(c.kids@.len(), |i: int| if 0 <= i < c.kids@.len() { match c.kids@[i] { None => None, Some(s) => Some(sv(s)) } } else { None }) }
+    Choice { kids: Seq::new(c.kids@.len(), |i: int| if 0 <= i < c.kids@.len() { match c.kids@[i] { None => None, Some(s) => Some(sv(*s)) } } else { None }) }
 }
 // Cached bounds are right, and there are at most 32 letters.
 pub open spec fn valid(s: SumN) -> bool decreases s {
-    s.bound == bound(sv(s)) && forall|i: int| 0 <= i < s.kids@.len() ==> (match #[trigger] s.kids@[i] { None => true, Some(c) => cvalid(c) })
+    s.bound == bound(sv(s)) && forall|i: int| 0 <= i < s.kids@.len() ==> (match #[trigger] s.kids@[i] { None => true, Some(c) => cvalid(*c) })
 }
 pub open spec fn cvalid(c: ChoiceN) -> bool decreases c {
-    c.bound == cbound(cv(c)) && c.kids@.len() <= 32 && forall|i: int| 0 <= i < c.kids@.len() ==> (match #[trigger] c.kids@[i] { None => true, Some(s) => valid(s) })
+    c.bound == cbound(cv(c)) && c.kids@.len() <= 32 && forall|i: int| 0 <= i < c.kids@.len() ==> (match #[trigger] c.kids@[i] { None => true, Some(s) => valid(*s) })
 }
 pub open spec fn stv(st: Seq<&ChoiceN>) -> Seq<Choice> { Seq::new(st.len(), |i: int| cv(*st[i])) }
 pub open spec fn ssv(ss: Seq<Vec<&ChoiceN>>) -> Stacks { Seq::new(ss.len(), |c: int| stv(ss[c]@)) }
@@ -409,8 +410,8 @@ fn get_kid<'a>(c: &'a ChoiceN, l: usize) -> (r: Option<&'a SumN>)
     ensures match r { None => kid(cv(*c), l as nat) is None, Some(s) => valid(*s) && kid(cv(*c), l as nat) == Some(sv(*s)) }
 {
     if l < c.kids.len() {
-        assert(match c.kids@[l as int] { None => true, Some(s) => valid(s) });
-        match &c.kids[l] { Some(s) => Some(s), None => None }
+        assert(match c.kids@[l as int] { None => true, Some(s) => valid(*s) });
+        match &c.kids[l] { Some(s) => Some(&**s), None => None }
     } else { None }
 }
 
@@ -475,15 +476,15 @@ fn push_children<'a>(s: &'a SumN, stacks: &mut Vec<Vec<&'a ChoiceN>>)
     while c < s.kids.len()
         invariant c <= s.kids@.len(), s.kids@.len() == orig.len(), stacks@.len() == orig.len(), valid(*s), ss_valid(stacks@), ss_valid(orig),
             forall|x: int| c <= x < orig.len() ==> #[trigger] stacks@[x] == orig[x],
-            forall|x: int| 0 <= x < c ==> (#[trigger] stacks@[x])@ == (match s.kids@[x] { None => orig[x]@, Some(k) => orig[x]@.push(&k) }),
+            forall|x: int| 0 <= x < c ==> (#[trigger] stacks@[x])@ == (match s.kids@[x] { None => orig[x]@, Some(k) => orig[x]@.push(&*k) }),
         decreases s.kids@.len() - c
     {
         if let Some(k) = &s.kids[c] {
-            assert(match s.kids@[c as int] { None => true, Some(c) => cvalid(c) });
+            assert(match s.kids@[c as int] { None => true, Some(c) => cvalid(*c) });
             let ghost before = stacks@;
             let mut st: Vec<&'a ChoiceN> = Vec::new();
             stacks.set_and_swap(c, &mut st);
-            st.push(k);
+            st.push(&**k);
             stacks.set(c, st);
             assert(st_valid(orig[c as int]@));
             assert(st_valid(stacks@[c as int]@));
@@ -717,6 +718,412 @@ fn step<'a>(points: u32, pending: u32, d: usize, order: &Vec<usize>, class: &Vec
     }
 }
 
+// ---------------------------------------------------------------------------
+// Forcing keeps trees orderly and never loosens the bound.
+proof fn merge_orderly(x: Sum, y: Sum, pos: Seq<nat>, d: nat, cells: nat)
+    requires wf(x, cells), wf(y, cells), orderly(x, pos, d), orderly(y, pos, d)
+    ensures orderly(merge(x, y), pos, d)
+    decreases x, 1nat
+{
+    let m = merge(x, y);
+    assert forall|c: int| 0 <= c < m.kids.len() implies (match #[trigger] m.kids[c] { None => true, Some(k) => pos[c] >= d && corderly(k, pos, pos[c]) }) by {
+        assert(match x.kids[c] { None => true, Some(k) => cwf(k, cells) && pos[c] >= d && corderly(k, pos, pos[c]) });
+        assert(match y.kids[c] { None => true, Some(k) => cwf(k, cells) && pos[c] >= d && corderly(k, pos, pos[c]) });
+        if x.kids[c] is Some && y.kids[c] is Some { cmerge_orderly(x.kids[c]->0, y.kids[c]->0, pos, pos[c], cells); }
+    }
+}
+proof fn cmerge_orderly(x: Choice, y: Choice, pos: Seq<nat>, p: nat, cells: nat)
+    requires cwf(x, cells), cwf(y, cells), corderly(x, pos, p), corderly(y, pos, p)
+    ensures corderly(cmerge(x, y), pos, p)
+    decreases x, 1nat
+{
+    let m = cmerge(x, y);
+    assert forall|l: int| 0 <= l < m.kids.len() implies (match #[trigger] m.kids[l] { None => true, Some(s) => orderly(s, pos, p + 1) }) by {
+        if l < x.kids.len() { assert(match x.kids[l] { None => true, Some(s) => wf(s, cells) && orderly(s, pos, p + 1) }); }
+        if l < y.kids.len() { assert(match y.kids[l] { None => true, Some(s) => wf(s, cells) && orderly(s, pos, p + 1) }); }
+        if l < x.kids.len() && l < y.kids.len() && x.kids[l] is Some && y.kids[l] is Some { merge_orderly(x.kids[l]->0, y.kids[l]->0, pos, p + 1, cells); }
+    }
+}
+// Forcing the next cell in the split order leaves a tree that's orderly from the cell after it.
+pub proof fn force_orderly(s: Sum, cell: int, l: int, pos: Seq<nat>, cells: nat)
+    requires wf(s, cells), 0 <= cell < cells, orderly(s, pos, pos[cell]),
+        forall|c: int| 0 <= c < cells && c != cell ==> #[trigger] pos[c] != pos[cell],
+    ensures orderly(force(s, cell, l), pos, pos[cell] + 1)
+{
+    let w = without(s, cell);
+    let d = pos[cell];
+    assert forall|c: int| 0 <= c < w.kids.len() implies (match #[trigger] w.kids[c] { None => true, Some(k) => pos[c] >= d + 1 && corderly(k, pos, pos[c]) }) by {
+        if c != cell { assert(w.kids[c] == s.kids[c]); assert(pos[c] != pos[cell]); }
+    }
+    match s.kids[cell] {
+        None => { assert(w.kids =~= s.kids); }
+        Some(c) => {
+            assert(cwf(c, cells) && corderly(c, pos, d));
+            if 0 <= l < c.kids.len() && c.kids[l] is Some {
+                assert(wf(c.kids[l]->0, cells) && orderly(c.kids[l]->0, pos, d + 1));
+                without_wf(s, cell, cells);
+                merge_orderly(c.kids[l]->0, w, pos, d + 1, cells);
+            }
+        }
+    }
+}
+proof fn without_wf(s: Sum, cell: int, cells: nat)
+    requires wf(s, cells), 0 <= cell < cells
+    ensures wf(without(s, cell), cells)
+{
+    let w = without(s, cell);
+    assert forall|i: int| 0 <= i < cells implies (match #[trigger] w.kids[i] { None => true, Some(c) => cwf(c, cells) }) by {
+        if i != cell { assert(w.kids[i] == s.kids[i]); }
+    }
+}
+
+// Merging can only tighten the bound.
+pub proof fn merge_bound(x: Sum, y: Sum, cells: nat)
+    requires wf(x, cells), wf(y, cells)
+    ensures bound(merge(x, y)) <= bound(x) + bound(y)
+    decreases x, 1nat
+{ merge_bound_upto(x, y, cells, cells); }
+proof fn merge_bound_upto(x: Sum, y: Sum, cells: nat, n: nat)
+    requires wf(x, cells), wf(y, cells), n <= cells
+    ensures bound_upto(merge(x, y), n) <= bound_upto(x, n) + bound_upto(y, n)
+    decreases x, 0nat, n
+{
+    if n > 0 {
+        let i = n - 1;
+        merge_bound_upto(x, y, cells, i as nat);
+        assert(match x.kids[i] { None => true, Some(k) => cwf(k, cells) });
+        assert(match y.kids[i] { None => true, Some(k) => cwf(k, cells) });
+        if x.kids[i] is Some && y.kids[i] is Some { cmerge_bound(x.kids[i]->0, y.kids[i]->0, cells); }
+    }
+}
+proof fn cmerge_bound(x: Choice, y: Choice, cells: nat)
+    requires cwf(x, cells), cwf(y, cells)
+    ensures cbound(cmerge(x, y)) <= cbound(x) + cbound(y)
+    decreases x, 1nat
+{ cmerge_bound_upto(x, y, cells, cmerge(x, y).kids.len()); }
+proof fn cmerge_bound_upto(x: Choice, y: Choice, cells: nat, n: nat)
+    requires cwf(x, cells), cwf(y, cells), n <= cmerge(x, y).kids.len()
+    ensures cbound_upto(cmerge(x, y), n) <= cbound(x) + cbound(y)
+    decreases x, 0nat, n
+{
+    if n > 0 {
+        let l = n - 1;
+        cmerge_bound_upto(x, y, cells, l as nat);
+        let xs = l < x.kids.len() && x.kids[l] is Some;
+        let ys = l < y.kids.len() && y.kids[l] is Some;
+        if xs { cbound_covers(x, l as nat, x.kids.len()); }
+        if ys { cbound_covers(y, l as nat, y.kids.len()); }
+        if xs && ys { assert(wf(x.kids[l]->0, cells) && wf(y.kids[l]->0, cells)); merge_bound(x.kids[l]->0, y.kids[l]->0, cells); }
+    }
+}
+proof fn without_bound(s: Sum, cell: int, n: nat)
+    requires 0 <= cell < s.kids.len(), n <= s.kids.len()
+    ensures bound_upto(s, n) == bound_upto(without(s, cell), n) + (if cell < n { match s.kids[cell] { None => 0, Some(c) => cbound(c) } } else { 0 })
+    decreases n
+{ if n > 0 { without_bound(s, cell, (n - 1) as nat); } }
+// So bounds only fall as the search goes deeper.
+pub proof fn force_bound(s: Sum, cell: int, l: int, cells: nat)
+    requires wf(s, cells), 0 <= cell < cells
+    ensures bound(force(s, cell, l)) <= bound(s)
+{
+    without_bound(s, cell, cells);
+    if let Some(c) = s.kids[cell] {
+        if 0 <= l < c.kids.len() && c.kids[l] is Some {
+            assert(cwf(c, cells)); assert(wf(c.kids[l]->0, cells));
+            without_wf(s, cell, cells);
+            merge_bound(c.kids[l]->0, without(s, cell), cells);
+            cbound_covers(c, l as nat, c.kids.len());
+        }
+    }
+}
+// ---------------------------------------------------------------------------
+// Executable merge and force. Subtrees that aren't merged are shared, not copied.
+// The model of a shared node. These take references so that proof code can use them.
+pub open spec fn rsv(s: &Rc<SumN>) -> Sum { sv(**s) }
+pub open spec fn rcv(c: &Rc<ChoiceN>) -> Choice { cv(**c) }
+pub open spec fn osv(o: Option<Rc<SumN>>) -> Option<Sum> { match o { None => None, Some(s) => Some(sv(*s)) } }
+pub open spec fn ocv(o: Option<Rc<ChoiceN>>) -> Option<Choice> { match o { None => None, Some(c) => Some(cv(*c)) } }
+pub open spec fn ovalid(o: Option<Rc<SumN>>) -> bool { match o { None => true, Some(s) => valid(*s) } }
+pub open spec fn ocvalid(o: Option<Rc<ChoiceN>>) -> bool { match o { None => true, Some(c) => cvalid(*c) } }
+
+fn kid_at(c: &ChoiceN, l: usize) -> (r: Option<Rc<SumN>>)
+    requires cvalid(*c)
+    ensures osv(r) == kid(cv(*c), l as nat), ovalid(r), r is Some ==> l < c.kids@.len() && r == c.kids@[l as int]
+{
+    if l < c.kids.len() {
+        assert(match c.kids@[l as int] { None => true, Some(s) => valid(*s) });
+        match &c.kids[l] { Some(s) => Some(s.clone()), None => None }
+    } else { None }
+}
+proof fn bound_upto_mono(s: Sum, i: nat, n: nat)
+    requires i <= n <= s.kids.len()
+    ensures bound_upto(s, i) <= bound_upto(s, n)
+    decreases n
+{ if i < n { bound_upto_mono(s, i, (n - 1) as nat); } }
+proof fn points_le_bound(s: Sum) ensures s.points <= bound(s) {}
+
+// One cell of merge.
+proof fn merge_cell_model(x: Sum, y: Sum, i: nat, cells: nat)
+    requires wf(x, cells), wf(y, cells), i < cells
+    ensures merge(x, y).kids[i as int] == (match (x.kids[i as int], y.kids[i as int]) { (Some(c), Some(d)) => Some(cmerge(c, d)), (Some(c), None) => Some(c), (None, o) => o }),
+        x.kids[i as int] is Some ==> cwf(x.kids[i as int]->0, cells),
+        y.kids[i as int] is Some ==> cwf(y.kids[i as int]->0, cells),
+        x.kids[i as int] is Some && y.kids[i as int] is Some ==> cbound(cmerge(x.kids[i as int]->0, y.kids[i as int]->0)) <= cbound(x.kids[i as int]->0) + cbound(y.kids[i as int]->0),
+        bound_upto(x, (i + 1) as nat) <= bound(x), bound_upto(y, (i + 1) as nat) <= bound(y),
+{
+    assert(match x.kids[i as int] { None => true, Some(k) => cwf(k, cells) });
+    assert(match y.kids[i as int] { None => true, Some(k) => cwf(k, cells) });
+    bound_upto_mono(x, (i + 1) as nat, cells);
+    bound_upto_mono(y, (i + 1) as nat, cells);
+    if x.kids[i as int] is Some && y.kids[i as int] is Some { cmerge_bound(x.kids[i as int]->0, y.kids[i as int]->0, cells); }
+}
+// The merged node's bound after merging its first i cells. The other cells' children still
+// count at their old bounds.
+pub open spec fn partial_bound(x: Sum, y: Sum, i: nat) -> int {
+    bound(x) + bound(y) - bound_upto(x, i) - bound_upto(y, i) + bound_upto(merge(x, y), i)
+}
+proof fn partial_bound_step(x: Sum, y: Sum, i: nat, cells: nat)
+    requires wf(x, cells), wf(y, cells), i < cells
+    ensures ({
+        let (c, d) = (x.kids[i as int], y.kids[i as int]);
+        partial_bound(x, y, (i + 1) as nat) == partial_bound(x, y, i)
+            + (if c is Some && d is Some { cbound(cmerge(c->0, d->0)) - cbound(c->0) - cbound(d->0) } else { 0 })
+    }),
+        // Nothing underflows while the merged child's bound replaces the two old ones.
+        x.kids[i as int] is Some && y.kids[i as int] is Some ==> cbound(x.kids[i as int]->0) + cbound(y.kids[i as int]->0) <= partial_bound(x, y, i),
+{ merge_cell_model(x, y, i, cells); }
+// One step of merge_sums. The bound only changes if both nodes have this cell, as in the C++.
+fn merge_cell(a: &SumN, b: &SumN, i: usize, before: u32, Ghost(cells): Ghost<nat>) -> (r: (Option<Rc<ChoiceN>>, u32))
+    requires valid(*a), valid(*b), wf(sv(*a), cells), wf(sv(*b), cells), a.bound + b.bound <= u32::MAX, i < cells,
+        before == partial_bound(sv(*a), sv(*b), i as nat), before <= a.bound + b.bound,
+    ensures ocv(r.0) == merge(sv(*a), sv(*b)).kids[i as int], ocvalid(r.0), r.1 == partial_bound(sv(*a), sv(*b), (i + 1) as nat), r.1 <= a.bound + b.bound,
+    decreases sv(*a), 0nat
+{
+    hide(merge); hide(cmerge); hide(wf); hide(cwf); hide(bound); hide(cbound); hide(partial_bound);
+    proof {
+        merge_cell_model(sv(*a), sv(*b), i as nat, cells);
+        partial_bound_step(sv(*a), sv(*b), i as nat, cells);
+        assert(sv(*a).kids.len() == cells && sv(*b).kids.len() == cells) by { reveal(wf); }
+        assert(ocvalid(a.kids@[i as int])); assert(ocvalid(b.kids@[i as int]));
+        assert(sv(*a).kids[i as int] == ocv(a.kids@[i as int])); assert(sv(*b).kids[i as int] == ocv(b.kids@[i as int]));
+    }
+    match (&a.kids[i], &b.kids[i]) {
+        (Some(c), Some(d)) => {
+            let e = merge_choices(c, d, Ghost(cells));
+            let after = before - c.bound - d.bound + e.bound;
+            (Some(Rc::new(e)), after)
+        }
+        (Some(c), None) => (Some(c.clone()), before),
+        (None, Some(d)) => (Some(d.clone()), before),
+        (None, None) => (None, before),
+    }
+}
+// merge_orderly_tree.
+fn merge_sums(a: &SumN, b: &SumN, Ghost(cells): Ghost<nat>) -> (r: SumN)
+    requires valid(*a), valid(*b), wf(sv(*a), cells), wf(sv(*b), cells), a.bound + b.bound <= u32::MAX
+    ensures sv(r) == merge(sv(*a), sv(*b)), valid(r)
+    decreases sv(*a), 1nat
+{
+    let ghost m = merge(sv(*a), sv(*b));
+    let mut kids: Vec<Option<Rc<ChoiceN>>> = Vec::new();
+    let mut bound: u32 = a.bound + b.bound;
+    let mut i = 0;
+    proof { points_le_bound(sv(*a)); points_le_bound(sv(*b)); }
+    while i < a.kids.len()
+        invariant i <= cells, a.kids@.len() == cells, valid(*a), valid(*b), wf(sv(*a), cells), wf(sv(*b), cells), m == merge(sv(*a), sv(*b)),
+            a.bound + b.bound <= u32::MAX, kids@.len() == i, bound == partial_bound(sv(*a), sv(*b), i as nat), bound <= a.bound + b.bound,
+            forall|j: int| 0 <= j < i ==> ocv(#[trigger] kids@[j]) == m.kids[j] && ocvalid(kids@[j]),
+        decreases cells - i
+    {
+        let (k, after) = merge_cell(a, b, i, bound, Ghost(cells));
+        bound = after;
+        kids.push(k);
+        i += 1;
+    }
+    let r = SumN { points: a.points + b.points, bound, kids };
+    proof {
+        assert(sv(r).kids =~= m.kids) by { assert forall|j: int| 0 <= j < cells implies sv(r).kids[j] == #[trigger] m.kids[j] by { assert(ocv(kids@[j]) == m.kids[j]); } }
+        assert forall|j: int| 0 <= j < r.kids@.len() implies (match #[trigger] r.kids@[j] { None => true, Some(c) => cvalid(*c) }) by { assert(ocvalid(kids@[j])); }
+    }
+    r
+}
+// One letter of cmerge.
+pub open spec fn merge_kid(o: Option<Sum>, p: Option<Sum>) -> Option<Sum> {
+    match (o, p) { (Some(s), Some(t)) => Some(merge(s, t)), (Some(s), None) => Some(s), (None, p) => p }
+}
+proof fn cmerge_kid(x: Choice, y: Choice, l: nat, cells: nat)
+    requires cwf(x, cells), cwf(y, cells), l < cmerge(x, y).kids.len()
+    ensures cmerge(x, y).kids[l as int] == merge_kid(kid(x, l), kid(y, l)),
+        match kid(x, l) { None => true, Some(s) => wf(s, cells) && bound(s) <= cbound(x) },
+        match kid(y, l) { None => true, Some(s) => wf(s, cells) && bound(s) <= cbound(y) },
+{
+    if l < x.kids.len() && x.kids[l as int] is Some { cbound_covers(x, l, x.kids.len()); }
+    if l < y.kids.len() && y.kids[l as int] is Some { cbound_covers(y, l, y.kids.len()); }
+}
+// One step of merge_choices: the merged child for letter l.
+fn merge_letter(a: &ChoiceN, b: &ChoiceN, l: usize, Ghost(cells): Ghost<nat>) -> (r: Option<Rc<SumN>>)
+    requires cvalid(*a), cvalid(*b), cwf(cv(*a), cells), cwf(cv(*b), cells), a.bound + b.bound <= u32::MAX, l < cmerge(cv(*a), cv(*b)).kids.len()
+    ensures osv(r) == cmerge(cv(*a), cv(*b)).kids[l as int], ovalid(r)
+    decreases cv(*a), 0nat
+{
+    hide(merge); hide(cmerge); hide(wf); hide(cwf); hide(bound); hide(cbound);
+    proof { cmerge_kid(cv(*a), cv(*b), l as nat, cells); }
+    match (kid_at(a, l), kid_at(b, l)) {
+        (Some(s), Some(t)) => {
+            assert(cv(*a).kids[l as int] == Some(rsv(&s)));
+            Some(Rc::new(merge_sums(&s, &t, Ghost(cells))))
+        }
+        (Some(s), None) => Some(s),
+        (None, t) => t,
+    }
+}
+// merge_orderly_choice_children.
+fn merge_choices(a: &ChoiceN, b: &ChoiceN, Ghost(cells): Ghost<nat>) -> (r: ChoiceN)
+    requires cvalid(*a), cvalid(*b), cwf(cv(*a), cells), cwf(cv(*b), cells), a.bound + b.bound <= u32::MAX
+    ensures cv(r) == cmerge(cv(*a), cv(*b)), cvalid(r)
+    decreases cv(*a), 1nat
+{
+    let ghost m = cmerge(cv(*a), cv(*b));
+    let n = if a.kids.len() >= b.kids.len() { a.kids.len() } else { b.kids.len() };
+    let mut kids: Vec<Option<Rc<SumN>>> = Vec::new();
+    let mut bound: u32 = 0;
+    let mut l = 0;
+    while l < n
+        invariant l <= n <= 32, n == m.kids.len(), m == cmerge(cv(*a), cv(*b)), cvalid(*a), cvalid(*b), cwf(cv(*a), cells), cwf(cv(*b), cells),
+            a.bound + b.bound <= u32::MAX, kids@.len() == l, bound == cbound_upto(m, l as nat),
+            forall|j: int| 0 <= j < l ==> osv(#[trigger] kids@[j]) == m.kids[j] && ovalid(kids@[j]),
+        decreases n - l
+    {
+        let k = merge_letter(a, b, l, Ghost(cells));
+        let kb = match &k { None => 0, Some(s) => s.bound };
+        assert(cbound_upto(m, (l + 1) as nat) == max(cbound_upto(m, l as nat), kb as nat));
+        if kb > bound { bound = kb; }
+        kids.push(k);
+        l += 1;
+    }
+    let r = ChoiceN { bound, kids };
+    proof {
+        assert(cv(r).kids =~= m.kids) by { assert forall|j: int| 0 <= j < n implies cv(r).kids[j] == #[trigger] m.kids[j] by { assert(osv(kids@[j]) == m.kids[j]); } }
+        assert forall|j: int| 0 <= j < r.kids@.len() implies (match #[trigger] r.kids@[j] { None => true, Some(s) => valid(*s) }) by { assert(ovalid(kids@[j])); }
+    }
+    r
+}
+// The node without its choice on one cell. Its other children are shared.
+fn without_cell(s: &SumN, cell: usize, top: &ChoiceN) -> (r: SumN)
+    requires valid(*s), cell < s.kids@.len(), s.kids@[cell as int] is Some, *top == *(s.kids@[cell as int]->0)
+    ensures sv(r) == without(sv(*s), cell as int), valid(r)
+{
+    let ghost w = without(sv(*s), cell as int);
+    let mut kids: Vec<Option<Rc<ChoiceN>>> = Vec::new();
+    let mut i = 0;
+    while i < s.kids.len()
+        invariant i <= s.kids@.len(), kids@.len() == i, valid(*s), cell < s.kids@.len(), w == without(sv(*s), cell as int),
+            forall|j: int| 0 <= j < i ==> ocv(#[trigger] kids@[j]) == w.kids[j] && ocvalid(kids@[j]),
+        decreases s.kids@.len() - i
+    {
+        assert(match s.kids@[i as int] { None => true, Some(c) => cvalid(*c) });
+        let k = if i == cell { None } else { match &s.kids[i] { Some(c) => Some(c.clone()), None => None } };
+        kids.push(k);
+        i += 1;
+    }
+    proof {
+        assert(cvalid(*top)) by { assert(match s.kids@[cell as int] { None => true, Some(c) => cvalid(*c) }); }
+        without_bound(sv(*s), cell as int, s.kids@.len());
+        assert(sv(*s).kids[cell as int] == Some(cv(*top)));
+    }
+    let r = SumN { points: s.points, bound: s.bound - top.bound, kids };
+    proof {
+        assert(sv(r).kids =~= w.kids) by { assert forall|j: int| 0 <= j < s.kids@.len() implies sv(r).kids[j] == #[trigger] w.kids[j] by { assert(ocv(kids@[j]) == w.kids[j]); } }
+        assert forall|j: int| 0 <= j < r.kids@.len() implies (match #[trigger] r.kids@[j] { None => true, Some(c) => cvalid(*c) }) by { assert(ocvalid(kids@[j])); }
+    }
+    r
+}
+// OrderlyForceCell: the tree for the boards with letter l on this cell.
+pub fn force_cell(s: &Rc<SumN>, cell: usize, l: usize, Ghost(cells): Ghost<nat>) -> (r: Rc<SumN>)
+    requires valid(**s), wf(rsv(s), cells), cell < cells
+    ensures sv(*r) == force(rsv(s), cell as int, l as int), valid(*r)
+{
+    match &s.kids[cell] {
+        None => s.clone(),
+        Some(top) => {
+            assert(match s.kids@[cell as int] { None => true, Some(c) => cvalid(*c) });
+            assert(cwf(rcv(top), cells)) by { assert(rsv(s).kids[cell as int] == Some(rcv(top))); }
+            let w = without_cell(s, cell, top);
+            match kid_at(top, l) {
+                None => Rc::new(w),
+                Some(k) => {
+                    proof {
+                        assert(wf(rcv(top).kids[l as int]->0, cells));
+                        without_wf(rsv(s), cell as int, cells);
+                        without_bound(rsv(s), cell as int, cells);
+                        cbound_covers(rcv(top), l as nat, rcv(top).kids.len());
+                    }
+                    Rc::new(merge_sums(&k, &w, Ghost(cells)))
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The whole breaker: force cells at the top of the tree, then switch to orderly_bound once
+// the bound is at most `switchover`.
+fn bound_rest(tree: &SumN, d: usize, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, choices: &mut Vec<usize>, out: &mut Vec<Found>, Ghost(pos): Ghost<Seq<nat>>)
+    requires
+        is_order(order@, pos), class@.len() == order@.len(), d <= order@.len(), forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
+        valid(*tree), wf(sv(*tree), order@.len()), orderly(sv(*tree), pos, d as nat), cutoff <= tree.bound,
+        old(choices)@.len() == order@.len(), forall|c: int| 0 <= c < pos.len() && pos[c] < d ==> #[trigger] old(choices)@[c] < class@[c],
+    ensures
+        final(choices)@.len() == old(choices)@.len(), forall|c: int| 0 <= c < pos.len() && pos[c] < d ==> #[trigger] final(choices)@[c] == old(choices)@[c],
+        extends(final(out)@, old(out)@),
+        tree_exact(final(out)@, old(out)@.len() as int, sv(*tree), old(choices)@, pos, d as nat, class@, cutoff as nat),
+        tree_complete(final(out)@, old(out)@.len() as int, sv(*tree), old(choices)@, pos, d as nat, class@, cutoff as nat),
+{
+    let ghost t = sv(*tree);
+    let ghost n = order@.len();
+    let ghost len0 = out@.len() as int;
+    let mut stacks: Vec<Vec<&ChoiceN>> = Vec::new();
+    while stacks.len() < order.len()
+        invariant stacks@.len() <= order@.len(), forall|c: int| 0 <= c < stacks@.len() ==> (#[trigger] stacks@[c])@.len() == 0,
+        decreases order@.len() - stacks@.len()
+    { stacks.push(Vec::new()); }
+    let ghost empty = ssv(stacks@);
+    push_children(tree, &mut stacks);
+    let ghost ss = ssv(stacks@);
+    proof {
+        push_wf(empty, t, n);
+        push_orderly(empty, t, pos, d as nat);
+        assert forall|b: Seq<nat>| tree.points + #[trigger] total_score(ss, b, n) == score(t, b) && total_bound(ss, n) + tree.points == bound(t) by {
+            push_total(empty, t, b, n, n); empty_totals(empty, b, n);
+        }
+        let b0 = Seq::<nat>::empty();
+        assert(tree.points + total_score(ss, b0, n) == score(t, b0));
+    }
+    step(tree.points, tree.bound - tree.points, d, order, class, cutoff, &mut stacks, choices, out, Ghost(pos));
+    proof {
+        assert forall|b: Seq<nat>| tree_wants(b, t, old(choices)@, pos, d as nat, class@, cutoff as nat) implies #[trigger] listed(out@, len0, b) by {
+            assert(tree.points + total_score(ss, b, n) == score(t, b));
+        }
+    }
+}
+// b is in the class, agrees with the choices so far, and scores at least cutoff on the tree.
+pub open spec fn tree_wants(b: Seq<nat>, t: Sum, choices: Seq<usize>, pos: Seq<nat>, d: nat, class: Seq<usize>, cutoff: nat) -> bool {
+    in_class(b, class) && compatible(b, choices, pos, d) && score(t, b) >= cutoff
+}
+pub open spec fn tree_complete(out: Seq<Found>, from: int, t: Sum, choices: Seq<usize>, pos: Seq<nat>, d: nat, class: Seq<usize>, cutoff: nat) -> bool {
+    forall|b: Seq<nat>| tree_wants(b, t, choices, pos, d, class, cutoff) ==> #[trigger] listed(out, from, b)
+}
+pub open spec fn tree_exact(out: Seq<Found>, from: int, t: Sum, choices: Seq<usize>, pos: Seq<nat>, d: nat, class: Seq<usize>, cutoff: nat) -> bool {
+    forall|i: int| from <= i < out.len() ==> ({
+        let b = bv((#[trigger] out[i]).board@);
+        tree_wants(b, t, choices, pos, d, class, cutoff) && out[i].bound == score(t, b)
+    })
+}
+
+fn zeros(n: usize) -> (r: Vec<usize>)
+    ensures r@.len() == n
+{ vec![0; n] }
+
 // The theorem. For an orderly tree with correct cached bounds, OrderlyBound returns exactly
 // the boards in the class that score at least cutoff on the tree, each with its score.
 pub fn orderly_bound(root: &SumN, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, Ghost(pos): Ghost<Seq<nat>>) -> (out: Vec<Found>)
@@ -730,30 +1137,125 @@ pub fn orderly_bound(root: &SumN, order: &Vec<usize>, class: &Vec<usize>, cutoff
         }),
 {
     let mut out: Vec<Found> = Vec::new();
-    let ghost t = sv(*root);
-    let ghost n = order@.len();
     if root.bound < cutoff {
-        proof { assert forall|b: Seq<nat>| score(t, b) >= cutoff implies #[trigger] listed(out@, 0, b) by { bound_is_sound(t, b); } }
+        proof { assert forall|b: Seq<nat>| score(sv(*root), b) >= cutoff implies #[trigger] listed(out@, 0, b) by { bound_is_sound(sv(*root), b); } }
         return out;
     }
-    let mut stacks: Vec<Vec<&ChoiceN>> = Vec::new();
-    let mut choices: Vec<usize> = Vec::new();
-    while stacks.len() < order.len()
-        invariant stacks@.len() <= order@.len(), choices@.len() == stacks@.len(), forall|c: int| 0 <= c < stacks@.len() ==> (#[trigger] stacks@[c])@.len() == 0,
-        decreases order@.len() - stacks@.len()
-    { stacks.push(Vec::new()); choices.push(0); }
-    let ghost empty = ssv(stacks@);
-    push_children(root, &mut stacks);
+    let mut choices = zeros(order.len());
+    let ghost ch0 = choices@;
+    bound_rest(root, 0, order, class, cutoff, &mut choices, &mut out, Ghost(pos));
     proof {
-        push_wf(empty, t, n);
-        push_orderly(empty, t, pos, 0);
-        assert forall|b: Seq<nat>| root.points + #[trigger] total_score(ssv(stacks@), b, n) == score(t, b) && total_bound(ssv(stacks@), n) + root.points == bound(t) by {
-            push_total(empty, t, b, n, n); empty_totals(empty, b, n);
+        assert forall|b: Seq<nat>| in_class(b, class@) && score(sv(*root), b) >= cutoff implies #[trigger] listed(out@, 0, b) by {
+            assert(tree_wants(b, sv(*root), ch0, pos, 0, class@, cutoff as nat));
         }
-        let b0 = Seq::<nat>::empty();
-        assert(root.points + total_score(ssv(stacks@), b0, n) == score(t, b0));
     }
-    step(root.points, root.bound - root.points, 0, order, class, cutoff, &mut stacks, &mut choices, &mut out, Ghost(pos));
+    out
+}
+
+fn attack_tree(tree: &Rc<SumN>, d: usize, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, switchover: u32, choices: &mut Vec<usize>, out: &mut Vec<Found>, Ghost(pos): Ghost<Seq<nat>>)
+    requires
+        is_order(order@, pos), class@.len() == order@.len(), d <= order@.len(), forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
+        valid(**tree), wf(rsv(tree), order@.len()), orderly(rsv(tree), pos, d as nat),
+        old(choices)@.len() == order@.len(), forall|c: int| 0 <= c < pos.len() && pos[c] < d ==> #[trigger] old(choices)@[c] < class@[c],
+    ensures
+        final(choices)@.len() == old(choices)@.len(), forall|c: int| 0 <= c < pos.len() && pos[c] < d ==> #[trigger] final(choices)@[c] == old(choices)@[c],
+        extends(final(out)@, old(out)@),
+        tree_exact(final(out)@, old(out)@.len() as int, rsv(tree), old(choices)@, pos, d as nat, class@, cutoff as nat),
+        tree_complete(final(out)@, old(out)@.len() as int, rsv(tree), old(choices)@, pos, d as nat, class@, cutoff as nat),
+    decreases order@.len() - d
+{
+    let ghost t = rsv(tree);
+    let ghost n = order@.len();
+    let ghost ch0 = choices@;
+    let ghost out0 = out@;
+    if tree.bound < cutoff {
+        proof { assert forall|b: Seq<nat>| tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) implies #[trigger] listed(out@, out0.len() as int, b) by { bound_is_sound(t, b); } }
+        return;
+    }
+    if tree.bound <= switchover || d == order.len() {
+        bound_rest(tree, d, order, class, cutoff, choices, out, Ghost(pos));
+        return;
+    }
+    let cell = order[d];
+    let next = d + 1;
+    let mut l: usize = 0;
+    while l < class[cell]
+        invariant
+            is_order(order@, pos), class@.len() == n, n == order@.len(), d < n, next == d + 1, cell == order@[d as int], cell < n, l <= class@[cell as int],
+            forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
+            t == rsv(tree), valid(**tree), wf(t, n), orderly(t, pos, d as nat),
+            choices@.len() == n, ch0.len() == n, forall|c: int| 0 <= c < n && pos[c] < d ==> #[trigger] choices@[c] == ch0[c], forall|c: int| 0 <= c < n && pos[c] < d ==> #[trigger] ch0[c] < class@[c],
+            extends(out@, out0), tree_exact(out@, out0.len() as int, t, ch0, pos, d as nat, class@, cutoff as nat),
+            forall|b: Seq<nat>| tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) && b[cell as int] < l ==> #[trigger] listed(out@, out0.len() as int, b),
+        decreases class@[cell as int] - l
+    {
+        let ghost out1 = out@;
+        let sub = force_cell(tree, cell, l, Ghost(n));
+        let ghost u = rsv(&sub);
+        choices.set(cell, l);
+        let ghost ch1 = choices@;
+        proof {
+            assert(pos[cell as int] == d);
+            force_wf(t, cell as int, l as int, n);
+            assert forall|c: int| 0 <= c < n && c != cell implies #[trigger] pos[c] != pos[cell as int] by { assert(order@[pos[c] as int] == c); }
+            force_orderly(t, cell as int, l as int, pos, n);
+            assert forall|c: int| 0 <= c < n && pos[c] < d + 1 implies #[trigger] ch1[c] < class@[c] by { if pos[c] == d { assert(order@[pos[c] as int] == c); } else { assert(ch0[c] < class@[c]); } }
+        }
+        attack_tree(&sub, next, order, class, cutoff, switchover, choices, out, Ghost(pos));
+        proof {
+            // A board with letter l here is wanted from the forced tree exactly when it's wanted from this one.
+            assert forall|b: Seq<nat>| b.len() == n && b[cell as int] == l as nat implies
+                (#[trigger] tree_wants(b, u, ch1, pos, (d + 1) as nat, class@, cutoff as nat) == tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat)) && score(u, b) == score(t, b) by {
+                force_preserves_score(t, cell as int, l as nat, b, n);
+                if compatible(b, ch0, pos, d as nat) { assert forall|c: int| 0 <= c < n && pos[c] < d + 1 implies #[trigger] b[c] == ch1[c] by { if pos[c] == d { assert(order@[pos[c] as int] == c); } } }
+                if compatible(b, ch1, pos, (d + 1) as nat) { assert forall|c: int| 0 <= c < n && pos[c] < d implies #[trigger] b[c] == ch0[c] by { assert(b[c] == ch1[c]); } }
+            }
+            assert forall|i: int| out0.len() <= i < out@.len() implies ({
+                let b = bv((#[trigger] out@[i]).board@);
+                tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) && out@[i].bound == score(t, b)
+            }) by {
+                if i < out1.len() { assert(out@[i] == out1[i]); } else {
+                    let b = bv(out@[i].board@);
+                    assert(tree_wants(b, u, ch1, pos, (d + 1) as nat, class@, cutoff as nat));
+                    assert(b[cell as int] == ch1[cell as int]);
+                }
+            }
+            assert forall|b: Seq<nat>| tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) && b[cell as int] < l + 1 implies #[trigger] listed(out@, out0.len() as int, b) by {
+                if b[cell as int] == l {
+                    assert(tree_wants(b, u, ch1, pos, (d + 1) as nat, class@, cutoff as nat));
+                    assert(listed(out@, out1.len() as int, b));
+                } else {
+                    assert(listed(out1, out0.len() as int, b));
+                    let i = choose|i: int| out0.len() <= i < out1.len() && bv((#[trigger] out1[i]).board@) == b;
+                    assert(out@[i] == out1[i]);
+                }
+            }
+        }
+        l += 1;
+    }
+}
+
+// The theorem. Breaking an orderly tree with correct cached bounds returns exactly the boards
+// in the class that score at least cutoff on it, each with its score, whatever the switchover.
+pub fn break_tree(tree: &Rc<SumN>, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, switchover: u32, Ghost(pos): Ghost<Seq<nat>>) -> (out: Vec<Found>)
+    requires valid(**tree), wf(rsv(tree), order@.len()), is_order(order@, pos), orderly(rsv(tree), pos, 0),
+        class@.len() == order@.len(), forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
+    ensures
+        forall|b: Seq<nat>| in_class(b, class@) && score(rsv(tree), b) >= cutoff ==> #[trigger] listed(out@, 0, b),
+        forall|i: int| 0 <= i < out@.len() ==> ({
+            let b = bv((#[trigger] out@[i]).board@);
+            in_class(b, class@) && out@[i].bound >= cutoff && out@[i].bound == score(rsv(tree), b)
+        }),
+{
+    let mut out: Vec<Found> = Vec::new();
+    let mut choices = zeros(order.len());
+    let ghost ch0 = choices@;
+    attack_tree(tree, 0, order, class, cutoff, switchover, &mut choices, &mut out, Ghost(pos));
+    proof {
+        assert forall|b: Seq<nat>| in_class(b, class@) && score(rsv(tree), b) >= cutoff implies #[trigger] listed(out@, 0, b) by {
+            assert(tree_wants(b, rsv(tree), ch0, pos, 0, class@, cutoff as nat));
+        }
+    }
     out
 }
 fn main() {}
