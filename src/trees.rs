@@ -51,7 +51,7 @@ proof fn bound_upto_sound(s: Sum, b: Seq<nat>, n: nat)
         }
     }
 }
-proof fn cbound_covers(c: Choice, l: nat, n: nat)
+pub proof fn cbound_covers(c: Choice, l: nat, n: nat)
     requires l < n <= c.kids.len(), c.kids[l as int] is Some
     ensures bound(c.kids[l as int]->0) <= cbound_upto(c, n)
     decreases n
@@ -1258,5 +1258,4 @@ pub fn break_tree(tree: &Rc<SumN>, order: &Vec<usize>, class: &Vec<usize>, cutof
     }
     out
 }
-fn main() {}
 }

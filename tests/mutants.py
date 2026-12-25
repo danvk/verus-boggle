@@ -3,6 +3,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -10,10 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERUS = os.environ.get("VERUS", "verus")
-SOURCE = (ROOT / "src/trees.rs").read_text()
+SOURCES = {name: (ROOT / f"src/{name}.rs").read_text() for name in ("trees", "build")}
 
 # name -> (original text, replacement). The original must occur exactly once.
-MUTANTS = {
+TREES = {
     # The tree model
     "merge_drops_points": ("points: x.points + y.points", "points: x.points"),
     "merge_drops_child": ("(None, o) => o } } else", "(None, o) => None } } else"),
@@ -40,14 +41,43 @@ MUTANTS = {
     "cached_bound_unchecked": ("s.bound == bound(sv(s)) && forall", "forall"),
     "no_overflow_limit": ("cutoff <= points + pending <= u32::MAX,", "cutoff <= points + pending,"),
 }
+BUILD = {
+    # The trie and add_word
+    "trie_overwrites_points": ("points: t.points + points, id", "points: points, id"),
+    "add_word_keeps_bound": ("bound: s.bound + pts, kids", "bound: s.bound, kids"),
+    "add_word_takes_min_bound": ("if k.bound > before {", "if k.bound < before {"),
+    "add_word_counts_cell_twice": ("s.bound - before + e.bound", "s.bound + e.bound"),
+    "no_overflow_check": ("if r.points > u32::MAX - root.bound { return None; }", ""),
+    # The search
+    "path_sorted_backwards": ("out[i - 1].0 }] > pos[x.0]", "out[i - 1].0 }] < pos[x.0]"),
+    "cell_used_twice": ("if !used(choices, c) {", "if true {"),
+    "last_neighbor_missed": ("while k < near.len()", "while k + 1 < near.len()"),
+    "last_letter_missed": ("while j < here.len()", "while j + 1 < here.len()"),
+    "wrong_trie_child": ("match trie_child(t, l) {", "match trie_child(t, j) {"),
+    "letter_instead_of_index": ("choices.push((idx, j));", "choices.push((idx, l));"),
+    "path_not_popped": ("choices.pop();", ""),
+    "one_point_words_lost": ("if t.points > 0 {", "if t.points > 1 {"),
+    # Dropping repeats
+    "repeats_ignore_word": ("let mine = &seen[r.id];", "let mine = &seen[0];"),
+    "repeats_ignore_letters": ("if a[i].0 != b[i].0 || a[i].1 != b[i].1 {", "if a[i].0 != b[i].0 {"),
+    # False claims
+    "dedup_is_exact": ("(!dedup ==> score(s, b) == multi_score(", "(score(s, b) == multi_score("),
+    "tree_is_never_too_big": ("r is Some ==> ({\n        let s = sv(r->0);", "r is Some && ({\n        let s = sv(r->0);"),
+}
+MUTANTS = {f"{module}/{name}": (module, *edit) for module, edits in (("trees", TREES), ("build", BUILD)) for name, edit in edits.items()}
 
 
 def rejected(name: str) -> bool:
-    old, new = MUTANTS[name]
-    path = ROOT / "build" / f"mutant_{name}.rs"
-    path.write_text(SOURCE.replace(old, new))
+    module, old, new = MUTANTS[name]
+    path = ROOT / "build/mutants" / name
+    path.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "src/lib.rs", path)
+    for other, source in SOURCES.items():
+        (path / f"{other}.rs").write_text(source.replace(old, new) if other == module else source)
     out = subprocess.run(
-        [VERUS, str(path), "--triggers-mode", "silent"], capture_output=True, text=True
+        [VERUS, str(path / "lib.rs"), "--crate-type=lib", "--triggers-mode", "silent", "--verify-module", module],
+        capture_output=True,
+        text=True,
     )
     # Verus has to fail a proof. A syntax or type error doesn't count, and nor does running
     # out of resources, which says nothing about whether the code is right.
@@ -57,9 +87,9 @@ def rejected(name: str) -> bool:
 
 
 def main():
-    (ROOT / "build").mkdir(exist_ok=True)
-    for name, (old, _) in MUTANTS.items():
-        assert SOURCE.count(old) == 1, f"{name}: found {SOURCE.count(old)} times"
+    for name, (module, old, _) in MUTANTS.items():
+        found = SOURCES[module].count(old)
+        assert found == 1, f"{name}: found {found} times"
     with ThreadPoolExecutor(3) as pool:
         results = dict(zip(MUTANTS, pool.map(rejected, MUTANTS)))
     for name, ok in results.items():
