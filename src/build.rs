@@ -214,7 +214,7 @@ pub proof fn add_word_orderly(s: Sum, p: Path, pts: nat, cells: nat, pos: Seq<na
 
 // ---------------------------------------------------------------------------
 // A path never runs out of room: if it can grow, it's shorter than the board.
-proof fn fresh_cell(nbrs: Seq<Seq<nat>>, cs: Seq<nat>, c: nat)
+pub proof fn fresh_cell(nbrs: Seq<Seq<nat>>, cs: Seq<nat>, c: nat)
     requires cs.no_duplicates(), !cs.contains(c), c < nbrs.len(), forall|i: int| 0 <= i < cs.len() ==> #[trigger] cs[i] < nbrs.len()
     ensures cs.len() < nbrs.len(), cs.push(c).no_duplicates()
 {
@@ -255,7 +255,7 @@ proof fn nbr_covers(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, 
     ensures multi_nbrs(nbrs, v, bd, cs, k) <= multi_nbrs(nbrs, v, bd, cs, n)
     decreases n
 { if k < n { nbr_covers(nbrs, v, bd, cs, k, (n - 1) as nat); } }
-proof fn found_counts(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, w: Word, n: nat)
+pub proof fn found_counts(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, w: Word, n: nat)
     requires found(nbrs, w, bd), n == nbrs.len()
     ensures multi_upto(nbrs, v, bd, n) >= v(w)
 {
@@ -946,7 +946,7 @@ proof fn push_partial(p: Path, x: (nat, nat), cls: Cells)
     assert forall|i: int| 0 <= i < q.len() implies (#[trigger] q[i]).0 < cls.len() && q[i].1 < cls[q[i].0 as int]@.len() by { if i < p.len() { assert(q[i] == p[i]); } }
 }
 // Every way of tracing out a word on some board in the class.
-fn find_paths(t: &TrieN, nbrs: &Vec<Vec<usize>>, cls: &Vec<Vec<usize>>, pos: &Vec<usize>, Ghost(dict): Ghost<Dict>) -> (recs: Vec<Rec>)
+pub fn find_paths(t: &TrieN, nbrs: &Vec<Vec<usize>>, cls: &Vec<Vec<usize>>, pos: &Vec<usize>, Ghost(dict): Ghost<Dict>) -> (recs: Vec<Rec>)
     requires class_ok(nbrs@, cls@, pos@), trie_ok(*t, dict, seq![])
     ensures recs_ok(recs@, dict, pos@),
         forall|v: spec_fn(Word) -> nat, b: Seq<nat>| cares(v, dict, b, cls@) ==> #[trigger] rsum(recs@, dict, v, b) == multi_upto(nv(nbrs@), v, letters(cls@, b), cls@.len()),
@@ -978,7 +978,7 @@ fn find_paths(t: &TrieN, nbrs: &Vec<Vec<usize>>, cls: &Vec<Vec<usize>>, pos: &Ve
 // ---------------------------------------------------------------------------
 // Dropping repeats: a word only needs to count once for each set of cells and letters.
 pub open spec fn has(rs: Seq<Rec>, dict: Dict, w: Word, b: Seq<nat>) -> bool { exists|j: int| 0 <= j < rs.len() && dict[(#[trigger] rs[j]).id as int].0 == w && on_board(pv(rs[j].path@), b) }
-proof fn has_counts(rs: Seq<Rec>, dict: Dict, v: spec_fn(Word) -> nat, w: Word, b: Seq<nat>)
+pub proof fn has_counts(rs: Seq<Rec>, dict: Dict, v: spec_fn(Word) -> nat, w: Word, b: Seq<nat>)
     requires has(rs, dict, w, b)
     ensures rsum(rs, dict, v, b) >= v(w)
     decreases rs.len()
@@ -986,7 +986,7 @@ proof fn has_counts(rs: Seq<Rec>, dict: Dict, v: spec_fn(Word) -> nat, w: Word, 
     let j = choose|j: int| 0 <= j < rs.len() && dict[(#[trigger] rs[j]).id as int].0 == w && on_board(pv(rs[j].path@), b);
     if j < rs.len() - 1 { assert(rs.drop_last()[j] == rs[j]); has_counts(rs.drop_last(), dict, v, w, b); }
 }
-proof fn counts_has(rs: Seq<Rec>, dict: Dict, v: spec_fn(Word) -> nat, w: Word, b: Seq<nat>)
+pub proof fn counts_has(rs: Seq<Rec>, dict: Dict, v: spec_fn(Word) -> nat, w: Word, b: Seq<nat>)
     requires rsum(rs, dict, v, b) > 0, forall|x: Word| #[trigger] v(x) > 0 ==> x == w
     ensures has(rs, dict, w, b)
     decreases rs.len()
@@ -998,7 +998,7 @@ proof fn counts_has(rs: Seq<Rec>, dict: Dict, v: spec_fn(Word) -> nat, w: Word, 
         assert(rs[j] == rs.drop_last()[j]);
     }
 }
-proof fn rsum_adds(rs: Seq<Rec>, dict: Dict, u: spec_fn(Word) -> nat, v: spec_fn(Word) -> nat, sum: spec_fn(Word) -> nat, b: Seq<nat>)
+pub proof fn rsum_adds(rs: Seq<Rec>, dict: Dict, u: spec_fn(Word) -> nat, v: spec_fn(Word) -> nat, sum: spec_fn(Word) -> nat, b: Seq<nat>)
     requires forall|w: Word| #[trigger] sum(w) == u(w) + v(w)
     ensures rsum(rs, dict, sum, b) == rsum(rs, dict, u, b) + rsum(rs, dict, v, b)
     decreases rs.len()
@@ -1022,7 +1022,7 @@ proof fn listed_words_cover(rs: Seq<Rec>, nbrs: Seq<Seq<nat>>, dict: Dict, bd: S
         }
     }
 }
-proof fn value_mono(dict: Dict, w: Word, i: nat, n: nat) requires i <= n ensures value_upto(dict, i, w) <= value_upto(dict, n, w) decreases n { if i < n { value_mono(dict, w, i, (n - 1) as nat); } }
+pub proof fn value_mono(dict: Dict, w: Word, i: nat, n: nat) requires i <= n ensures value_upto(dict, i, w) <= value_upto(dict, n, w) decreases n { if i < n { value_mono(dict, w, i, (n - 1) as nat); } }
 
 fn same_path(a: &Vec<(usize, usize)>, b: &Vec<(usize, usize)>) -> (r: bool)
     ensures r ==> a@ == b@

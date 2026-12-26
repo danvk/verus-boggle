@@ -4,10 +4,32 @@ Machine-checked proofs, using [Verus], of the tree algorithms that
 [hybrid-boggle] uses to find the highest-scoring Boggle boards. The algorithms are
 described in [the paper][paper].
 
-[`src/build.rs`](src/build.rs) covers building a tree and [`src/trees.rs`](src/trees.rs)
-covers searching it. There's no `assume`, `admit` or `external_body`.
+There's no `assume`, `admit` or `external_body`. The code is in four files:
+
+- [`src/trees.rs`](src/trees.rs): searching a tree.
+- [`src/build.rs`](src/build.rs): building a tree for a board class.
+- [`src/score.rs`](src/score.rs): a board's exact Boggle score.
+- [`src/solve.rs`](src/solve.rs): symmetry, board classes and the whole search.
 
 ## The main theorem
+
+`find_boards` takes a word list, a board size, letter buckets, a split order and a
+cutoff. It goes through every board class, skips those that aren't canonical, breaks the
+rest and checks each candidate's real score. If it returns a list, then it's proved that:
+
+- Every board of that size that scores at least the cutoff is listed, up to rotation and
+  reflection.
+- Everything listed is a board that scores at least the cutoff, with its exact score.
+
+So the top board on the list is the best there is. `all_classes_find_everything` says the
+same for a run that's split across machines: it only needs every class to have been
+searched, in any order.
+
+Scores are `boggle_score`, which is defined from the rules of the game: add up the points
+of each dictionary word that some path of distinct, neighboring cells spells. It doesn't
+mention tries, trees or searching.
+
+## One board class
 
 `break_class` takes a trie, a board class, a split order and a cutoff. It builds the tree
 and breaks it, and it's proved that:
@@ -16,11 +38,17 @@ and breaks it, and it's proved that:
 - Every board that's listed is in the class. The score given for it is at least the
   cutoff, at least its Boggle score S(B), and at most its Multiboggle score M(B).
 
-S(B) is `boggle_score`, which is defined from the rules of the game: add up the points of
-each dictionary word that some path of distinct, neighboring cells spells. It doesn't
-mention tries, trees or searching. `make_trie` is proved to represent its word list.
+`make_trie` is proved to represent its word list.
 
 ## What's proved
+
+About symmetry and board classes:
+
+| Theorem | Statement |
+|---|---|
+| `symmetry_keeps_score` | Rotating or reflecting a board doesn't change its Boggle score. |
+| `canonical_image` | Every class has a rotation or reflection that's canonical, meaning that none of its own images has a smaller ID. |
+| `classes_cover_every_board` | Every board, after some rotation or reflection, is in a canonical class. This needs every letter to be in a bucket for each type of cell, which the code checks. |
 
 About building trees, following the paper:
 
@@ -46,6 +74,9 @@ F(T, B) and `bound(T)` is U(T):
 
 About executable Rust:
 
+- **`score_board`**: a board's exact Boggle score.
+- **`digits`**, **`is_canonical`**: the same as `from_board_id` and
+  `is_canonical_board_id` in hybrid-boggle.
 - **`build_tree`**: the paper's Listing 4. With `dedup`, it also counts a word only once
   for each set of cells and letters, like the C++. It returns `None` if the root's bound
   would overflow 32 bits.
@@ -72,11 +103,14 @@ About executable Rust:
   same. The C++ also leaves cells with only one letter out of its paths, which isn't
   modeled here.
 - **How tight the dedup is.** It's proved safe, but not proved to drop every repeat.
-- **When `build_tree` gives up.** Nothing says that it only returns `None` on overflow.
-- **The inputs.** The theorems hold for whatever word list and neighbors they're given.
+- **When the search gives up.** `find_boards` returns `None` if a bound overflows, if the
+  buckets miss a letter, or if there are too many classes to number. Nothing says that
+  those are the only times.
+- **Split orders.** `find_boards` uses one order for every class. The C++ can pick one for
+  each class. `search_class` is proved for any order.
 - **Uniqueness.** `break_tree` isn't proved to list each board only once.
-- **The overall result.** That also needs the symmetry reduction, the word list, and
-  every board class to have been run.
+- **The published 4x4 results.** Those came from the C++. The theorem is about this code,
+  which is about 20 times slower, so it hasn't been run on all of 4x4.
 
 ## Running it
 
@@ -86,8 +120,8 @@ the [Verus releases], then:
 ```bash
 export VERUS=/path/to/verus
 ./verify.sh            # check the proofs (10 seconds)
-tests/mutants.py       # break the code 37 ways; Verus must reject each one (3 minutes)
-tests/compare.sh       # compare with the C++ and with brute force (30 seconds)
+tests/mutants.py       # break the code 57 ways; Verus must reject each one (4 minutes)
+tests/compare.sh       # compare with the C++ and with brute force (1 minute)
 ```
 
 `tests/compare.sh` needs a hybrid-boggle checkout. It looks in `../hybrid-boggle`, or

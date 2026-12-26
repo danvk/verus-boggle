@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Break the code or its contract in several ways and check that Verus rejects each one."""
+"""Break the code or its contract in several ways and check that Verus rejects each one.
+
+Pass module names to only break those, e.g. "score solve".
+"""
 
 import os
 import re
@@ -11,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERUS = os.environ.get("VERUS", "verus")
-SOURCES = {name: (ROOT / f"src/{name}.rs").read_text() for name in ("trees", "build")}
+SOURCES = {name: (ROOT / f"src/{name}.rs").read_text() for name in ("trees", "build", "score", "solve")}
 
 # name -> (original text, replacement). The original must occur exactly once.
 TREES = {
@@ -64,7 +67,42 @@ BUILD = {
     "dedup_is_exact": ("(!dedup ==> score(s, b) == multi_score(", "(score(s, b) == multi_score("),
     "tree_is_never_too_big": ("r is Some ==> ({\n        let s = sv(r->0);", "r is Some && ({\n        let s = sv(r->0);"),
 }
-MUTANTS = {f"{module}/{name}": (module, *edit) for module, edits in (("trees", TREES), ("build", BUILD)) for name, edit in edits.items()}
+SCORE = {
+    "repeats_score_again": ("&& !seen[r.id] {", "{"),
+    "word_not_marked": ("seen.set(r.id, true);", ""),
+    "repeated_dictionary_words": ("i < dict.len() && 0 <= j < dict.len() && (#[trigger] dict[i]).0 == (#[trigger] dict[j]).0 ==> i == j", "i < dict.len() && 0 <= j < dict.len() && (#[trigger] dict[i]).0 == (#[trigger] dict[j]).0 ==> true"),
+}
+SOLVE = {
+    # Symmetry
+    "wrong_flip": ("let x = if g.fx { w - 1 - x }", "let x = if g.fy { w - 1 - x }"),
+    "swap_any_board": ("if !g.swap || w == h {", "if true {"),
+    "swaps_not_tried": ("while i < 8\n", "while i < 4\n"),
+    "canonical_is_strict": ("Ghost(bk)) < me", "Ghost(bk)) <= me"),
+    "canonical_is_largest": ("Ghost(bk)) < me", "Ghost(bk)) > me"),
+    "swap_keeps_score_anywhere": ("{ g.swap ==> w == h }", "{ true }"),
+    # Classes
+    "missing_letter_allowed": ("if !yes { return false; }", ""),
+    "last_letter_unchecked": ("while l < 26\n", "while l < 25\n"),
+    "corner_buckets_unchecked": ("|| !is_covering(&bk.corner)", ""),
+    "wrong_buckets": ("if ex && ey { &bk.corner }", "if ex && ey { &bk.edge }"),
+    "digits_in_wrong_base": ("left = left / n;", "left = left / (n + 1);"),
+    # The search
+    "touches_itself": ("    a != b && (if ax", "    (if ax"),
+    "last_class_missed": ("while id < s.total", "while id + 1 < s.total"),
+    "class_skipped_on_failure": ("Ghost(ps)) { return None; }", "Ghost(ps)) { }"),
+    "cutoff_not_met": ("if score >= cutoff {", "if score > cutoff {"),
+    "multiboggle_score_reported": ("Found { bound: score, board: bd }", "Found { bound: found[i].bound, board: bd }"),
+    # A false claim: the board itself is listed, not only an image of it
+    "listed_as_is": ("sym_ok(g, w, h) && listed(out, 0, #[trigger] image(bd, g, w, h))", "sym_ok(g, w, h) && listed(out, 0, #[trigger] image(bd, g, w, h)) && listed(out, 0, bd)"),
+}
+GROUPS = {"trees": TREES, "build": BUILD, "score": SCORE, "solve": SOLVE}
+MUTANTS = {
+    f"{module}/{name}": (module, *edit)
+    for module, edits in GROUPS.items()
+    if module in (sys.argv[1:] or GROUPS)
+    for name, edit in edits.items()
+}
+
 
 
 def rejected(name: str) -> bool:
