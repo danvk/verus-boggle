@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERUS = os.environ.get("VERUS", "verus")
-SOURCES = {name: (ROOT / f"src/{name}.rs").read_text() for name in ("trees", "build", "score", "solve")}
+SOURCES = {name: (ROOT / f"src/{name}.rs").read_text() for name in ("trees", "arena", "breaker", "build", "fastbuild", "score", "solve")}
 
 # name -> (original text, replacement). The original must occur exactly once.
 TREES = {
@@ -43,6 +43,63 @@ TREES = {
     "not_orderly": ("is_order(order@, pos), orderly(rsv(tree), pos, 0),", "is_order(order@, pos),"),
     "cached_bound_unchecked": ("s.bound == bound(sv(s)) && forall", "forall"),
     "no_overflow_limit": ("cutoff <= points + pending <= u32::MAX,", "cutoff <= points + pending,"),
+}
+ARENA = {
+    # Storage
+    "limit_too_big": ("LIMIT: u32 = 0x3ff_ffff", "LIMIT: u32 = 0x7ff_ffff"),
+    "children_left_on_scratch": ("    scratch.truncate(from);\n", ""),
+    "child_not_copied": ("    let mut k = from;", "    let mut k = if from < n { from + 1 } else { from };"),
+    "leaf_off_by_one": ("return Some(points); }", "return Some(points + 1); }"),
+    "big_leaf_shared": ("points <= LEAVES { return", "points <= LEAVES + 1 { return"),
+    # Merging and forcing
+    "merge_drops_points": ("let points = ha.y / 64 + hb.y / 64;", "let points = ha.y / 64;"),
+    "merge_skips_bound_update": ("bnd = bnd - cb - db + eb;", ""),
+    "merge_stops_early": ("    while j < an || k < bn\n        invariant\n            ar0.ok(), ar.ok(), grows(ar0, *ar), ar0.has_sum(a)", "    while j < an && k < bn\n        invariant\n            ar0.ok(), ar.ok(), grows(ar0, *ar), ar0.has_sum(a)"),
+    "merge_takes_min_bound": ("if kb > bnd {", "if kb < bnd {"),
+    "merge_wrong_letter": ("let e = merge_sums(ar, scratch, wj.x, wk.x)?;", "let e = merge_sums(ar, scratch, wj.x, wj.x)?;"),
+    "force_keeps_the_cell": ("if w.y != cell {", "if w.y != cell || j == 0 {"),
+    "force_keeps_top_bound": ("h.x - tb, Ghost(m)", "h.x, Ghost(m)"),
+    "force_drops_the_rest": ("let r = merge_sums(ar, scratch, k, w)?;", "let r = k;"),
+}
+BREAKER = {
+    "bound_added_twice": ("total = total + h.x;", "total = total + h.x + h.x;"),
+    "letter_points_forgotten": ("lp[l] = lp[l] + s.y / 64;", ""),
+    "wrong_stack": ("stacks[w.y as usize].push(w.x);", "stacks[0].push(w.x);"),
+    "no_truncate": ("stacks[c].truncate(sizes[c]);", ""),
+    "skip_at_equal": ("if points + other + lb[l] >= cutoff {", "if points + other + lb[l] > cutoff {"),
+    "pending_keeps_cell": ("let other = pending - cell_bound;", "let other = pending;"),
+    "wrong_letter_pushed": ("push_letter_kids(ar, &st, l as u32,", "push_letter_kids(ar, &st, 0,"),
+    "prunes_at_equal": ("if bnd < cutoff {", "if bnd <= cutoff {"),
+    "frees_too_much": ("ar.v.truncate(tip);", "ar.v.truncate(tip - 1);"),
+    "frees_nothing": ("ar.v.truncate(tip);", ""),
+    "stops_early_quietly": ("if !ok { return false; }", "if !ok { return true; }"),
+}
+FASTBUILD = {
+    # Packing
+    "bytes_overlap": ("encode_push(key, d, q, codes);", "encode_push(key, d, q, codes); }\n            if k > 0 { k -= 1; }\n            proof {"),
+    "path_in_wrong_order": ("((d as u128) << ((120 - 8 * k) as u128));", "((d as u128) << ((8 * k) as u128));"),
+    "too_many_cells": ("if cls.len() > 16 { return None; }", ""),
+    "too_many_letters": ("if codes.len() + n > 255 { return None; }", ""),
+    "codes_overlap": ("base.push(start);", "base.push(start / 2);"),
+    # The search
+    "cell_used_twice": ("if at[cx.pos[c]] == 0 {", "if true {"),
+    "cell_left_used": ("                at[o] = 0;\n", ""),
+    "last_neighbor_missed": ("while k < near.len()", "while k + 1 < near.len()"),
+    "last_letter_missed": ("while j < here.len()", "while j + 1 < here.len()"),
+    "id_truncated": ("    if words > u32::MAX as usize { return None; }\n", ""),
+    # The list
+    "swap_loses_one": ("    v[j] = x;\n", "    v[j] = y;\n"),
+    "drops_same_path": ("{ a.key == b.key && a.id == b.id && a.points == b.points }", "{ a.key == b.key }"),
+    "drops_too_many": ("    v.truncate(w);", "    v.truncate(w - 1);"),
+    # Building the tree
+    "order_unchecked": ("if (cell as u32) < next { return None; }", ""),
+    "letter_order_unchecked": ("if (l as u32) < next { return None; }", ""),
+    "end_of_path_ignored": ("if t == 0 || t > codes.len() { return None; }", "if t == 0 { p = p + 1; continue; }"),
+    "points_overflow": ("if here > LIMIT - points { return None; }", ""),
+    "bound_overflow": ("if cb > LIMIT - bnd { return None; }", ""),
+    "choice_adds_bounds": ("if kb > bnd { bnd = kb; }", "bnd = kb;"),
+    "byte_skipped": ("build_sum(ar, scratch, recs, p, e, i + 1, codes,", "build_sum(ar, scratch, recs, p, e, i, codes,"),
+    "run_too_long": ("while e < b && byte(recs[e].key, i) == t", "while e < b"),
 }
 BUILD = {
     # The trie and add_word
@@ -95,7 +152,7 @@ SOLVE = {
     # A false claim: the board itself is listed, not only an image of it
     "listed_as_is": ("sym_ok(g, w, h) && listed(out, 0, #[trigger] image(bd, g, w, h))", "sym_ok(g, w, h) && listed(out, 0, #[trigger] image(bd, g, w, h)) && listed(out, 0, bd)"),
 }
-GROUPS = {"trees": TREES, "build": BUILD, "score": SCORE, "solve": SOLVE}
+GROUPS = {"trees": TREES, "arena": ARENA, "breaker": BREAKER, "build": BUILD, "fastbuild": FASTBUILD, "score": SCORE, "solve": SOLVE}
 MUTANTS = {
     f"{module}/{name}": (module, *edit)
     for module, edits in GROUPS.items()

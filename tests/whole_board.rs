@@ -1,6 +1,12 @@
 // Runs the verified search on whole board sizes. This part isn't verified.
+#[path = "../src/arena.rs"]
+mod arena;
+#[path = "../src/breaker.rs"]
+mod breaker;
 #[path = "../src/build.rs"]
 mod build;
+#[path = "../src/fastbuild.rs"]
+mod fastbuild;
 #[path = "../src/score.rs"]
 mod score;
 #[path = "../src/solve.rs"]
@@ -90,6 +96,7 @@ fn check_3x3(dict: &Vec<(Vec<usize>, u32)>, buckets: &str, cutoff: u32, file: &s
     let text = std::fs::read_to_string(file).unwrap();
     let wanted: Vec<(u64, &str)> = text.lines().filter_map(|l| l.split_once('\t')).map(|(id, b)| (id.parse().unwrap(), b)).collect();
     let ids: Vec<u64> = (0..s.total).filter(|id| id % every == 0 || wanted.iter().any(|w| w.0 == *id)).collect();
+    let threads: usize = std::env::var("THREADS").map_or(3, |t| t.parse().unwrap());
     let next = AtomicUsize::new(0);
     let work = || {
         let mut out = vec![];
@@ -98,7 +105,7 @@ fn check_3x3(dict: &Vec<(Vec<usize>, u32)>, buckets: &str, cutoff: u32, file: &s
             assert!(search_class(id, &s, &bk, &vec![4, 5, 3, 1, 7, 0, 2, 6, 8], cutoff, cutoff * 17 / 10, true, &mut out, Ghost::assume_new(), Ghost::assume_new()));
         }
     };
-    let mut found: Vec<Found> = std::thread::scope(|t| { let ts: Vec<_> = (0..3).map(|_| t.spawn(work)).collect(); ts.into_iter().flat_map(|t| t.join().unwrap()).collect() });
+    let mut found: Vec<Found> = std::thread::scope(|t| { let ts: Vec<_> = (0..threads).map(|_| t.spawn(work)).collect(); ts.into_iter().flat_map(|t| t.join().unwrap()).collect() });
     found.sort_by(|a, b| b.bound.cmp(&a.bound).then(a.board.cmp(&b.board)));
     let mut names: Vec<String> = found.iter().map(|f| name(&f.board)).collect();
     names.sort();

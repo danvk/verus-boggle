@@ -4,10 +4,22 @@ Machine-checked proofs, using [Verus], of the tree algorithms that
 [hybrid-boggle] uses to find the highest-scoring Boggle boards. The algorithms are
 described in [the paper][paper].
 
-There's no `assume`, `admit` or `external_body`. The code is in four files:
+There's no `assume`, `admit` or `external_body`. The proofs start from the paper's version
+of the algorithms:
 
-- [`src/trees.rs`](src/trees.rs): searching a tree.
-- [`src/build.rs`](src/build.rs): building a tree for a board class.
+- [`src/trees.rs`](src/trees.rs): the model of a tree, and searching one.
+- [`src/build.rs`](src/build.rs): the rules of Boggle, and building a tree for a board class
+  one path at a time.
+
+Then there's a second version with the same theorems, laid out like the C++. It's about
+eight times faster, and it's the one that `find_boards` uses:
+
+- [`src/arena.rs`](src/arena.rs): trees stored in one array, and merging and forcing them.
+- [`src/breaker.rs`](src/breaker.rs): searching one of those trees.
+- [`src/fastbuild.rs`](src/fastbuild.rs): building one from a sorted list of paths.
+
+And the rest:
+
 - [`src/score.rs`](src/score.rs): a board's exact Boggle score.
 - [`src/solve.rs`](src/solve.rs): symmetry, board classes and the whole search.
 
@@ -89,19 +101,24 @@ About executable Rust:
 - **`force_cell`**: returns exactly the tree that the model's `force` describes, with
   correct cached bounds. Like the C++, it shares subtrees that don't need merging and
   updates bounds incrementally.
+- **`break_class_fast`**: the same theorem as `break_class`, for the faster version. It
+  gives up, returning `None`, on classes with more than 16 cells or 255 (cell, letter)
+  pairs, if a bound goes over 2^26 - 1 or if an arena reaches 32 GB.
 - **`pack`**: the 64-bit SumNode header holds its three fields without losing
   anything, if they're in range.
 
 ## What isn't
 
-- **The C++ solver.** These are the same algorithms as the C++, but on reference-counted
-  Rust nodes, not packed nodes in an arena. Only tests connect the two.
+- **The C++ solver.** The fast version uses the same algorithms and nearly the same layout,
+  with an arena of 8-byte words and a sorted list of packed paths, but it's separate code.
+  Only tests connect the two.
 - **The DedupIndex.** The C++ breaker can also drop dominated word paths after forcing
   two cells. That isn't modeled here.
-- **How the C++ builds trees.** It sorts the whole list of paths and builds the tree from
-  that. This adds one path at a time, like the paper. Tests show that the trees are the
-  same. The C++ also leaves cells with only one letter out of its paths, which isn't
-  modeled here.
+- **Cells with one letter.** The C++ leaves them out of its paths. That isn't modeled here.
+- **That the sort sorts.** `fastbuild.rs` has its own quicksort. It's proved not to lose, add
+  or change anything, but not to put the list in order. The builder checks the order as it
+  goes and gives up if it's wrong, so a bad sort could stop a search but couldn't make it
+  miss a board.
 - **How tight the dedup is.** It's proved safe, but not proved to drop every repeat.
 - **When the search gives up.** `find_boards` returns `None` if a bound overflows, if the
   buckets miss a letter, or if there are too many classes to number. Nothing says that
@@ -110,7 +127,8 @@ About executable Rust:
   each class. `search_class` is proved for any order.
 - **Uniqueness.** `break_tree` isn't proved to list each board only once.
 - **The published 4x4 results.** Those came from the C++. The theorem is about this code,
-  which is about 20 times slower, so it hasn't been run on all of 4x4.
+  which hasn't been run on all of 4x4. It takes about 1.4 times as long as the C++ on the
+  same trees, with neither using the DedupIndex.
 
 ## Running it
 
@@ -119,8 +137,8 @@ the [Verus releases], then:
 
 ```bash
 export VERUS=/path/to/verus
-./verify.sh            # check the proofs (10 seconds)
-tests/mutants.py       # break the code 57 ways; Verus must reject each one (4 minutes)
+./verify.sh            # check the proofs (20 seconds)
+tests/mutants.py       # break the code 102 ways; Verus must reject each one (8 minutes)
 tests/compare.sh       # compare with the C++ and with brute force (1 minute)
 ```
 

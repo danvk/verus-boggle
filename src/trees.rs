@@ -35,7 +35,7 @@ pub proof fn bound_is_sound(s: Sum, b: Seq<nat>)
     ensures score(s, b) <= bound(s)
     decreases s, 1nat
 { bound_upto_sound(s, b, s.kids.len()); }
-proof fn bound_upto_sound(s: Sum, b: Seq<nat>, n: nat)
+pub proof fn bound_upto_sound(s: Sum, b: Seq<nat>, n: nat)
     requires n <= s.kids.len()
     ensures score_upto(s, b, n) <= bound_upto(s, n)
     decreases s, 0nat, n
@@ -83,7 +83,7 @@ pub proof fn merge_adds(x: Sum, y: Sum, b: Seq<nat>, cells: nat)
     ensures score(merge(x, y), b) == score(x, b) + score(y, b)
     decreases x, 1nat
 { merge_adds_upto(x, y, b, cells, cells); }
-proof fn merge_adds_upto(x: Sum, y: Sum, b: Seq<nat>, cells: nat, n: nat)
+pub proof fn merge_adds_upto(x: Sum, y: Sum, b: Seq<nat>, cells: nat, n: nat)
     requires wf(x, cells), wf(y, cells), n <= cells
     ensures score_upto(merge(x, y), b, n) == score_upto(x, b, n) + score_upto(y, b, n)
     decreases x, 0nat, n
@@ -118,7 +118,7 @@ pub open spec fn force(s: Sum, cell: int, l: int) -> Sum {
         Some(c) => if 0 <= l < c.kids.len() && c.kids[l] is Some { merge(c.kids[l]->0, without(s, cell)) } else { without(s, cell) },
     }
 }
-proof fn without_score(s: Sum, cell: int, b: Seq<nat>, n: nat)
+pub proof fn without_score(s: Sum, cell: int, b: Seq<nat>, n: nat)
     requires 0 <= cell < s.kids.len(), n <= s.kids.len()
     ensures score_upto(s, b, n) == score_upto(without(s, cell), b, n)
         + (if cell < n { match s.kids[cell] { None => 0, Some(c) => cscore(c, cell as nat, b) } } else { 0 })
@@ -145,7 +145,7 @@ pub proof fn force_preserves_score(s: Sum, cell: int, l: nat, b: Seq<nat>, cells
 }
 
 
-proof fn merge_wf(x: Sum, y: Sum, cells: nat)
+pub proof fn merge_wf(x: Sum, y: Sum, cells: nat)
     requires wf(x, cells), wf(y, cells)
     ensures wf(merge(x, y), cells)
     decreases x, 1nat
@@ -157,7 +157,7 @@ proof fn merge_wf(x: Sum, y: Sum, cells: nat)
         if x.kids[i] is Some && y.kids[i] is Some { cmerge_wf(x.kids[i]->0, y.kids[i]->0, cells); }
     }
 }
-proof fn cmerge_wf(x: Choice, y: Choice, cells: nat)
+pub proof fn cmerge_wf(x: Choice, y: Choice, cells: nat)
     requires cwf(x, cells), cwf(y, cells)
     ensures cwf(cmerge(x, y), cells)
     decreases x, 1nat
@@ -169,7 +169,7 @@ proof fn cmerge_wf(x: Choice, y: Choice, cells: nat)
         if i < x.kids.len() && i < y.kids.len() && x.kids[i] is Some && y.kids[i] is Some { merge_wf(x.kids[i]->0, y.kids[i]->0, cells); }
     }
 }
-proof fn force_wf(s: Sum, cell: int, l: int, cells: nat)
+pub proof fn force_wf(s: Sum, cell: int, l: int, cells: nat)
     requires wf(s, cells), 0 <= cell < cells
     ensures wf(force(s, cell, l), cells)
 {
@@ -258,11 +258,11 @@ pub proof fn total_bound_covers_score(ss: Stacks, b: Seq<nat>, n: nat)
     ensures total_score(ss, b, n) <= total_bound(ss, n)
     decreases n
 { if n > 0 { total_bound_covers_score(ss, b, (n - 1) as nat); stack_bound_covers(ss[n - 1], (n - 1) as nat, b); } }
-proof fn stack_bound_covers(st: Seq<Choice>, cell: nat, b: Seq<nat>)
+pub proof fn stack_bound_covers(st: Seq<Choice>, cell: nat, b: Seq<nat>)
     ensures stack_score(st, cell, b) <= stack_bound(st)
     decreases st.len()
 { if st.len() > 0 { stack_bound_covers(st.drop_last(), cell, b); choice_bound_covers(st.last(), cell, b); } }
-proof fn choice_bound_covers(c: Choice, cell: nat, b: Seq<nat>)
+pub proof fn choice_bound_covers(c: Choice, cell: nat, b: Seq<nat>)
     ensures cscore(c, cell, b) <= cbound(c)
 {
     let l = b[cell as int];
@@ -330,7 +330,7 @@ pub proof fn step_preserves_invariant(ss: Stacks, cell: nat, b: Seq<nat>, cells:
     push_letter_total(ss.update(cell as int, Seq::empty()), ss[cell as int], b[cell as int], cell, b, cells);
 }
 // Well-formedness and orderliness survive a step.
-proof fn push_wf(ss: Stacks, s: Sum, cells: nat)
+pub proof fn push_wf(ss: Stacks, s: Sum, cells: nat)
     requires stacks_wf(ss, cells), wf(s, cells)
     ensures stacks_wf(push(ss, s), cells)
 {
@@ -351,7 +351,7 @@ pub open spec fn node_ok(k: Choice, c: int, pos: Seq<nat>, d: nat) -> bool { pos
 pub open spec fn stacks_orderly(ss: Stacks, pos: Seq<nat>, d: nat) -> bool {
     forall|c: int, i: int| 0 <= c < ss.len() && 0 <= i < ss[c].len() ==> node_ok(#[trigger] ss[c][i], c, pos, d)
 }
-proof fn push_orderly(ss: Stacks, s: Sum, pos: Seq<nat>, d: nat)
+pub proof fn push_orderly(ss: Stacks, s: Sum, pos: Seq<nat>, d: nat)
     requires stacks_orderly(ss, pos, d), orderly(s, pos, d)
     ensures stacks_orderly(push(ss, s), pos, d)
 {
@@ -361,12 +361,12 @@ proof fn push_orderly(ss: Stacks, s: Sum, pos: Seq<nat>, d: nat)
         if i < ss[c].len() { assert(p[c][i] == ss[c][i]); }
     }
 }
-proof fn empty_totals(ss: Stacks, b: Seq<nat>, n: nat)
+pub proof fn empty_totals(ss: Stacks, b: Seq<nat>, n: nat)
     requires n <= ss.len(), forall|c: int| 0 <= c < n ==> (#[trigger] ss[c]).len() == 0
     ensures total_score(ss, b, n) == 0, total_bound(ss, n) == 0
     decreases n
 { if n > 0 { empty_totals(ss, b, (n - 1) as nat); assert(ss[n - 1].len() == 0); } }
-proof fn stack_bound_mono(st: Seq<Choice>, k: nat)
+pub proof fn stack_bound_mono(st: Seq<Choice>, k: nat)
     requires k <= st.len()
     ensures stack_bound(st.take(k as int)) <= stack_bound(st)
     decreases st.len()
@@ -374,7 +374,7 @@ proof fn stack_bound_mono(st: Seq<Choice>, k: nat)
     if k == st.len() { assert(st.take(k as int) =~= st); }
     else { stack_bound_mono(st.drop_last(), k); assert(st.drop_last().take(k as int) =~= st.take(k as int)); }
 }
-proof fn one_stack_le(ss: Stacks, cell: nat, n: nat)
+pub proof fn one_stack_le(ss: Stacks, cell: nat, n: nat)
     requires cell < n <= ss.len()
     ensures stack_bound(ss[cell as int]) <= total_bound(ss, n)
     decreases n
@@ -720,7 +720,7 @@ fn step<'a>(points: u32, pending: u32, d: usize, order: &Vec<usize>, class: &Vec
 
 // ---------------------------------------------------------------------------
 // Forcing keeps trees orderly and never loosens the bound.
-proof fn merge_orderly(x: Sum, y: Sum, pos: Seq<nat>, d: nat, cells: nat)
+pub proof fn merge_orderly(x: Sum, y: Sum, pos: Seq<nat>, d: nat, cells: nat)
     requires wf(x, cells), wf(y, cells), orderly(x, pos, d), orderly(y, pos, d)
     ensures orderly(merge(x, y), pos, d)
     decreases x, 1nat
@@ -732,7 +732,7 @@ proof fn merge_orderly(x: Sum, y: Sum, pos: Seq<nat>, d: nat, cells: nat)
         if x.kids[c] is Some && y.kids[c] is Some { cmerge_orderly(x.kids[c]->0, y.kids[c]->0, pos, pos[c], cells); }
     }
 }
-proof fn cmerge_orderly(x: Choice, y: Choice, pos: Seq<nat>, p: nat, cells: nat)
+pub proof fn cmerge_orderly(x: Choice, y: Choice, pos: Seq<nat>, p: nat, cells: nat)
     requires cwf(x, cells), cwf(y, cells), corderly(x, pos, p), corderly(y, pos, p)
     ensures corderly(cmerge(x, y), pos, p)
     decreases x, 1nat
@@ -767,7 +767,7 @@ pub proof fn force_orderly(s: Sum, cell: int, l: int, pos: Seq<nat>, cells: nat)
         }
     }
 }
-proof fn without_wf(s: Sum, cell: int, cells: nat)
+pub proof fn without_wf(s: Sum, cell: int, cells: nat)
     requires wf(s, cells), 0 <= cell < cells
     ensures wf(without(s, cell), cells)
 {
@@ -783,7 +783,7 @@ pub proof fn merge_bound(x: Sum, y: Sum, cells: nat)
     ensures bound(merge(x, y)) <= bound(x) + bound(y)
     decreases x, 1nat
 { merge_bound_upto(x, y, cells, cells); }
-proof fn merge_bound_upto(x: Sum, y: Sum, cells: nat, n: nat)
+pub proof fn merge_bound_upto(x: Sum, y: Sum, cells: nat, n: nat)
     requires wf(x, cells), wf(y, cells), n <= cells
     ensures bound_upto(merge(x, y), n) <= bound_upto(x, n) + bound_upto(y, n)
     decreases x, 0nat, n
@@ -796,12 +796,12 @@ proof fn merge_bound_upto(x: Sum, y: Sum, cells: nat, n: nat)
         if x.kids[i] is Some && y.kids[i] is Some { cmerge_bound(x.kids[i]->0, y.kids[i]->0, cells); }
     }
 }
-proof fn cmerge_bound(x: Choice, y: Choice, cells: nat)
+pub proof fn cmerge_bound(x: Choice, y: Choice, cells: nat)
     requires cwf(x, cells), cwf(y, cells)
     ensures cbound(cmerge(x, y)) <= cbound(x) + cbound(y)
     decreases x, 1nat
 { cmerge_bound_upto(x, y, cells, cmerge(x, y).kids.len()); }
-proof fn cmerge_bound_upto(x: Choice, y: Choice, cells: nat, n: nat)
+pub proof fn cmerge_bound_upto(x: Choice, y: Choice, cells: nat, n: nat)
     requires cwf(x, cells), cwf(y, cells), n <= cmerge(x, y).kids.len()
     ensures cbound_upto(cmerge(x, y), n) <= cbound(x) + cbound(y)
     decreases x, 0nat, n
@@ -816,7 +816,7 @@ proof fn cmerge_bound_upto(x: Choice, y: Choice, cells: nat, n: nat)
         if xs && ys { assert(wf(x.kids[l]->0, cells) && wf(y.kids[l]->0, cells)); merge_bound(x.kids[l]->0, y.kids[l]->0, cells); }
     }
 }
-proof fn without_bound(s: Sum, cell: int, n: nat)
+pub proof fn without_bound(s: Sum, cell: int, n: nat)
     requires 0 <= cell < s.kids.len(), n <= s.kids.len()
     ensures bound_upto(s, n) == bound_upto(without(s, cell), n) + (if cell < n { match s.kids[cell] { None => 0, Some(c) => cbound(c) } } else { 0 })
     decreases n
@@ -855,15 +855,15 @@ fn kid_at(c: &ChoiceN, l: usize) -> (r: Option<Rc<SumN>>)
         match &c.kids[l] { Some(s) => Some(s.clone()), None => None }
     } else { None }
 }
-proof fn bound_upto_mono(s: Sum, i: nat, n: nat)
+pub proof fn bound_upto_mono(s: Sum, i: nat, n: nat)
     requires i <= n <= s.kids.len()
     ensures bound_upto(s, i) <= bound_upto(s, n)
     decreases n
 { if i < n { bound_upto_mono(s, i, (n - 1) as nat); } }
-proof fn points_le_bound(s: Sum) ensures s.points <= bound(s) {}
+pub proof fn points_le_bound(s: Sum) ensures s.points <= bound(s) {}
 
 // One cell of merge.
-proof fn merge_cell_model(x: Sum, y: Sum, i: nat, cells: nat)
+pub proof fn merge_cell_model(x: Sum, y: Sum, i: nat, cells: nat)
     requires wf(x, cells), wf(y, cells), i < cells
     ensures merge(x, y).kids[i as int] == (match (x.kids[i as int], y.kids[i as int]) { (Some(c), Some(d)) => Some(cmerge(c, d)), (Some(c), None) => Some(c), (None, o) => o }),
         x.kids[i as int] is Some ==> cwf(x.kids[i as int]->0, cells),
@@ -882,7 +882,7 @@ proof fn merge_cell_model(x: Sum, y: Sum, i: nat, cells: nat)
 pub open spec fn partial_bound(x: Sum, y: Sum, i: nat) -> int {
     bound(x) + bound(y) - bound_upto(x, i) - bound_upto(y, i) + bound_upto(merge(x, y), i)
 }
-proof fn partial_bound_step(x: Sum, y: Sum, i: nat, cells: nat)
+pub proof fn partial_bound_step(x: Sum, y: Sum, i: nat, cells: nat)
     requires wf(x, cells), wf(y, cells), i < cells
     ensures ({
         let (c, d) = (x.kids[i as int], y.kids[i as int]);
@@ -951,7 +951,7 @@ fn merge_sums(a: &SumN, b: &SumN, Ghost(cells): Ghost<nat>) -> (r: SumN)
 pub open spec fn merge_kid(o: Option<Sum>, p: Option<Sum>) -> Option<Sum> {
     match (o, p) { (Some(s), Some(t)) => Some(merge(s, t)), (Some(s), None) => Some(s), (None, p) => p }
 }
-proof fn cmerge_kid(x: Choice, y: Choice, l: nat, cells: nat)
+pub proof fn cmerge_kid(x: Choice, y: Choice, l: nat, cells: nat)
     requires cwf(x, cells), cwf(y, cells), l < cmerge(x, y).kids.len()
     ensures cmerge(x, y).kids[l as int] == merge_kid(kid(x, l), kid(y, l)),
         match kid(x, l) { None => true, Some(s) => wf(s, cells) && bound(s) <= cbound(x) },
@@ -1120,7 +1120,7 @@ pub open spec fn tree_exact(out: Seq<Found>, from: int, t: Sum, choices: Seq<usi
     })
 }
 
-fn zeros(n: usize) -> (r: Vec<usize>)
+pub fn zeros(n: usize) -> (r: Vec<usize>)
     ensures r@.len() == n
 { vec![0; n] }
 

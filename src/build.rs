@@ -74,28 +74,28 @@ pub open spec fn add_word(s: Sum, p: Path, pts: nat) -> Sum decreases p.len() {
 pub open spec fn path_in(p: Path, cells: nat) -> bool { forall|i: int| 0 <= i < p.len() ==> (#[trigger] p[i]).0 < cells }
 pub open spec fn gain(yes: bool, pts: nat) -> nat { if yes { pts } else { 0 } }
 
-proof fn empty_sum_facts(cells: nat, b: Seq<nat>, pos: Seq<nat>, d: nat, n: nat)
+pub proof fn empty_sum_facts(cells: nat, b: Seq<nat>, pos: Seq<nat>, d: nat, n: nat)
     requires n <= cells
     ensures score_upto(empty_sum(cells), b, n) == 0, bound_upto(empty_sum(cells), n) == 0, wf(empty_sum(cells), cells), orderly(empty_sum(cells), pos, d)
     decreases n
 { if n > 0 { empty_sum_facts(cells, b, pos, d, (n - 1) as nat); } }
-proof fn update_score(s: Sum, t: Sum, cell: int, b: Seq<nat>, n: nat)
+pub proof fn update_score(s: Sum, t: Sum, cell: int, b: Seq<nat>, n: nat)
     requires 0 <= cell < s.kids.len(), t.kids == s.kids.update(cell, t.kids[cell]), n <= s.kids.len()
     ensures score_upto(t, b, n) + (if cell < n { cscore(choice_at(s, cell), cell as nat, b) } else { 0 }) == score_upto(s, b, n) + (if cell < n { cscore(choice_at(t, cell), cell as nat, b) } else { 0 })
     decreases n
 { if n > 0 { update_score(s, t, cell, b, (n - 1) as nat); if n - 1 != cell { assert(t.kids[n - 1] == s.kids[n - 1]); } } }
-proof fn update_bound(s: Sum, t: Sum, cell: int, n: nat)
+pub proof fn update_bound(s: Sum, t: Sum, cell: int, n: nat)
     requires 0 <= cell < s.kids.len(), t.kids == s.kids.update(cell, t.kids[cell]), n <= s.kids.len()
     ensures bound_upto(t, n) + (if cell < n { cbound(choice_at(s, cell)) } else { 0 }) == bound_upto(s, n) + (if cell < n { cbound(choice_at(t, cell)) } else { 0 })
     decreases n
 { if n > 0 { update_bound(s, t, cell, (n - 1) as nat); if n - 1 != cell { assert(t.kids[n - 1] == s.kids[n - 1]); } } }
-proof fn put_bound(c: Choice, l: nat, s: Sum, n: nat)
+pub proof fn put_bound(c: Choice, l: nat, s: Sum, n: nat)
     requires n <= put(c, l, s).kids.len(), kid(c, l) is Some ==> bound(kid(c, l)->0) <= bound(s)
     ensures cbound_upto(put(c, l, s), n) == max(cbound_upto(c, if n <= c.kids.len() { n } else { c.kids.len() }), if l < n { bound(s) } else { 0 })
     decreases n
 { if n > 0 { put_bound(c, l, s, (n - 1) as nat); } }
 
-proof fn same_kids(s: Sum, t: Sum, b: Seq<nat>, n: nat)
+pub proof fn same_kids(s: Sum, t: Sum, b: Seq<nat>, n: nat)
     requires s.kids == t.kids, n <= s.kids.len()
     ensures score_upto(s, b, n) == score_upto(t, b, n), bound_upto(s, n) == bound_upto(t, n)
     decreases n
@@ -127,7 +127,7 @@ pub proof fn add_word_score(s: Sum, p: Path, pts: nat, b: Seq<nat>, cells: nat)
         assert(cscore(e, cell, b) == cscore(c, cell, b) + gain(on_board(p, b), pts));
     } else { same_kids(s, add_word(s, p, pts), b, cells); }
 }
-proof fn child_wf(s: Sum, cell: int, l: nat, cells: nat)
+pub proof fn child_wf(s: Sum, cell: int, l: nat, cells: nat)
     requires wf(s, cells), 0 <= cell < cells
     ensures cwf(choice_at(s, cell), cells), wf(child_at(choice_at(s, cell), l, cells), cells)
 {
@@ -229,7 +229,7 @@ pub proof fn fresh_cell(nbrs: Seq<Seq<nat>>, cs: Seq<nat>, c: nat)
     vstd::set_lib::lemma_len_subset(r.to_set(), all);
 }
 // M(B) counts every way of tracing out a word.
-proof fn multi_covers(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>, p: Seq<nat>)
+pub proof fn multi_covers(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>, p: Seq<nat>)
     requires boggle_path(nbrs, p), 0 < cs.len() <= p.len(), cs == p.take(cs.len() as int)
     ensures multi_from(nbrs, v, bd, cs) >= v(spell(p, bd))
     decreases p.len() - cs.len()
@@ -250,7 +250,7 @@ proof fn multi_covers(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>
         nbr_covers(nbrs, v, bd, cs, (k + 1) as nat, nb.len());
     }
 }
-proof fn nbr_covers(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>, k: nat, n: nat)
+pub proof fn nbr_covers(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>, k: nat, n: nat)
     requires k <= n
     ensures multi_nbrs(nbrs, v, bd, cs, k) <= multi_nbrs(nbrs, v, bd, cs, n)
     decreases n
@@ -264,14 +264,14 @@ pub proof fn found_counts(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<
     multi_covers(nbrs, v, bd, seq![p[0]], p);
     start_counts(nbrs, v, bd, p[0], n);
 }
-proof fn start_counts(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, c: nat, n: nat)
+pub proof fn start_counts(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, c: nat, n: nat)
     requires c < n
     ensures multi_upto(nbrs, v, bd, n) >= multi_from(nbrs, v, bd, seq![c])
     decreases n
 { if c < n - 1 { start_counts(nbrs, v, bd, c, (n - 1) as nat); } }
 // A dead end in the trie: nothing that starts this way is a word.
 pub open spec fn dead(v: spec_fn(Word) -> nat, w: Word) -> bool { forall|x: Word| #[trigger] v(w + x) == 0 }
-proof fn dead_scores_nothing(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>)
+pub proof fn dead_scores_nothing(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>)
     requires dead(v, spell(cs, bd))
     ensures multi_from(nbrs, v, bd, cs) == 0
     decreases nbrs.len() - cs.len(), 1nat, 0nat
@@ -280,7 +280,7 @@ proof fn dead_scores_nothing(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: S
     assert(w + Seq::<nat>::empty() =~= w);
     dead_nbrs(nbrs, v, bd, cs, nbrs[cs.last() as int].len());
 }
-proof fn dead_nbrs(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>, k: nat)
+pub proof fn dead_nbrs(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>, k: nat)
     requires dead(v, spell(cs, bd))
     ensures multi_nbrs(nbrs, v, bd, cs, k) == 0
     decreases nbrs.len() - cs.len(), 0nat, k
@@ -360,8 +360,8 @@ fn trie_add(t: TrieN, w: &Vec<usize>, i: usize, points: u32, id: usize) -> (r: T
     r
 }
 pub open spec fn total_upto(dict: Dict, n: nat) -> nat decreases n { if n == 0 { 0 } else { total_upto(dict, (n - 1) as nat) + dict[n - 1].1 } }
-proof fn value_le_total(dict: Dict, w: Word, n: nat) ensures value_upto(dict, n, w) <= total_upto(dict, n) decreases n { if n > 0 { value_le_total(dict, w, (n - 1) as nat); } }
-proof fn total_mono(dict: Dict, i: nat, n: nat) requires i <= n ensures total_upto(dict, i) <= total_upto(dict, n) decreases n { if i < n { total_mono(dict, i, (n - 1) as nat); } }
+pub proof fn value_le_total(dict: Dict, w: Word, n: nat) ensures value_upto(dict, n, w) <= total_upto(dict, n) decreases n { if n > 0 { value_le_total(dict, w, (n - 1) as nat); } }
+pub proof fn total_mono(dict: Dict, i: nat, n: nat) requires i <= n ensures total_upto(dict, i) <= total_upto(dict, n) decreases n { if i < n { total_mono(dict, i, (n - 1) as nat); } }
 
 pub open spec fn dict_ok(dict: Seq<(Vec<usize>, u32)>) -> bool {
     total_upto(dv(dict), dict.len()) <= u32::MAX && forall|i: int, j: int| 0 <= i < dict.len() && 0 <= j < dict[i].0@.len() ==> #[trigger] dict[i].0@[j] < 1000
@@ -545,7 +545,7 @@ fn take_choice(kids: &mut Vec<Option<Rc<ChoiceN>>>, cell: usize, Ghost(s): Ghost
         Some(c) => own_choice(c),
     }
 }
-proof fn add_word_unfold(s: Sum, p: Path, pts: nat)
+pub proof fn add_word_unfold(s: Sum, p: Path, pts: nat)
     requires p.len() > 0
     ensures ({
         let (cell, l) = p[0];
@@ -662,7 +662,7 @@ fn used(choices: &Vec<(usize, usize)>, c: usize) -> (r: bool)
     }
     false
 }
-proof fn insert_sorted(q: Path, y: (nat, nat), i: int, ps: Seq<nat>)
+pub proof fn insert_sorted(q: Path, y: (nat, nat), i: int, ps: Seq<nat>)
     requires sorted_path(q, ps, 0), 0 <= i <= q.len(), i > 0 ==> ps[q[i - 1].0 as int] < ps[y.0 as int], forall|j: int| i <= j < q.len() ==> ps[(#[trigger] q[j]).0 as int] > ps[y.0 as int]
     ensures sorted_path(q.insert(i, y), ps, 0)
 {
@@ -676,7 +676,7 @@ proof fn insert_sorted(q: Path, y: (nat, nat), i: int, ps: Seq<nat>)
         if c == i && a < i - 1 { assert(ps[q[a].0 as int] < ps[q[i - 1].0 as int]); }
     }
 }
-proof fn insert_pairs(q: Path, t: Path, y: (nat, nat), i: int)
+pub proof fn insert_pairs(q: Path, t: Path, y: (nat, nat), i: int)
     requires same_pairs(q, t), 0 <= i <= q.len()
     ensures same_pairs(q.insert(i, y), t.push(y))
 {
@@ -737,18 +737,18 @@ fn sort_path(choices: &Vec<(usize, usize)>, pos: &Vec<usize>, Ghost(cls): Ghost<
     assert(p.take(k as int) =~= p);
     out
 }
-fn trie_child<'a>(t: &'a TrieN, l: usize) -> (r: Option<&'a TrieN>)
+pub fn trie_child<'a>(t: &'a TrieN, l: usize) -> (r: Option<&'a TrieN>)
     ensures match r { None => forall|x: Word| (#[trigger] look(*t, seq![l as nat] + x)).0 == 0, Some(k) => forall|x: Word| #[trigger] look(*k, x) == look(*t, seq![l as nat] + x) }
 {
     proof { assert forall|x: Word| (#[trigger] (seq![l as nat] + x)).skip(1) == x && (seq![l as nat] + x)[0] == l by { assert((seq![l as nat] + x).skip(1) =~= x); } }
     if l < t.kids.len() { match &t.kids[l] { None => None, Some(k) => Some(&**k) } } else { None }
 }
 // If the path is on the board, its letters are the board's letters.
-proof fn spell_on_board(p: Path, cls: Cells, b: Seq<nat>)
+pub proof fn spell_on_board(p: Path, cls: Cells, b: Seq<nat>)
     requires partial(p, cls), picks(b, cls), on_board(p, b)
     ensures spell(cells_of(p), letters(cls, b)) == word_of(p, cls)
 { assert(spell(cells_of(p), letters(cls, b)) =~= word_of(p, cls)) by { assert forall|i: int| 0 <= i < p.len() implies #[trigger] spell(cells_of(p), letters(cls, b))[i] == word_of(p, cls)[i] by { assert(b[p[i].0 as int] == p[i].1); } } }
-proof fn on_board_push(p: Path, x: (nat, nat), b: Seq<nat>)
+pub proof fn on_board_push(p: Path, x: (nat, nat), b: Seq<nat>)
     ensures on_board(p.push(x), b) == (on_board(p, b) && b[x.0 as int] == x.1)
 {
     let q = p.push(x);
@@ -800,7 +800,7 @@ fn record(t: &TrieN, choices: &Vec<(usize, usize)>, recs: &mut Vec<Rec>, nbrs: &
         }
     }
 }
-proof fn next_nbr(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>, k: nat, c: nat)
+pub proof fn next_nbr(nbrs: Seq<Seq<nat>>, v: spec_fn(Word) -> nat, bd: Seq<nat>, cs: Seq<nat>, k: nat, c: nat)
     requires c == nbrs[cs.last() as int][k as int], cs.contains(c) || cs.len() < nbrs.len()
     ensures multi_nbrs(nbrs, v, bd, cs, k + 1) == multi_nbrs(nbrs, v, bd, cs, k) + if cs.contains(c) { 0 } else { multi_from(nbrs, v, bd, cs.push(c)) }
 {}
@@ -935,7 +935,7 @@ fn choice_step(idx: usize, t: &TrieN, choices: &mut Vec<(usize, usize)>, recs: &
             + gain(on_board(p, b), from_path(nbrs@, cls@, v, b, cs.push(idx as nat))) by { assert(b[idx as int] < cls@[idx as int]@.len()); }
     }
 }
-proof fn push_partial(p: Path, x: (nat, nat), cls: Cells)
+pub proof fn push_partial(p: Path, x: (nat, nat), cls: Cells)
     requires partial(p, cls), !cells_of(p).contains(x.0), x.0 < cls.len(), x.1 < cls[x.0 as int]@.len()
     ensures partial(p.push(x), cls)
 {
@@ -1004,7 +1004,7 @@ pub proof fn rsum_adds(rs: Seq<Rec>, dict: Dict, u: spec_fn(Word) -> nat, v: spe
     decreases rs.len()
 { if rs.len() > 0 { rsum_adds(rs.drop_last(), dict, u, v, sum, b); } }
 // If every word on the board has a path in the list, the list is worth at least S(B).
-proof fn listed_words_cover(rs: Seq<Rec>, nbrs: Seq<Seq<nat>>, dict: Dict, bd: Seq<nat>, b: Seq<nat>, n: nat)
+pub proof fn listed_words_cover(rs: Seq<Rec>, nbrs: Seq<Seq<nat>>, dict: Dict, bd: Seq<nat>, b: Seq<nat>, n: nat)
     requires n <= dict.len(), forall|w: Word| found(nbrs, w, bd) && #[trigger] value(dict)(w) > 0 ==> has(rs, dict, w, b)
     ensures boggle_score_upto(nbrs, dict, bd, n) <= rsum(rs, dict, |w: Word| value_upto(dict, n, w), b)
     decreases n
@@ -1202,7 +1202,7 @@ pub fn build_tree(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Vec
 }
 
 // pos[c] is cell c's place in the split order.
-fn positions(order: &Vec<usize>, Ghost(ps): Ghost<Seq<nat>>) -> (pos: Vec<usize>)
+pub fn positions(order: &Vec<usize>, Ghost(ps): Ghost<Seq<nat>>) -> (pos: Vec<usize>)
     requires is_order(order@, ps)
     ensures bv(pos@) == ps
 {
@@ -1222,7 +1222,7 @@ fn positions(order: &Vec<usize>, Ghost(ps): Ghost<Seq<nat>>) -> (pos: Vec<usize>
     proof { assert(bv(pos@) =~= ps) by { assert forall|c: int| 0 <= c < n implies bv(pos@)[c] == ps[c] by { assert(ps[c] < n); assert(pos@[c] == ps[c]); } } }
     pos
 }
-fn sizes(cls: &Vec<Vec<usize>>) -> (r: Vec<usize>)
+pub fn sizes(cls: &Vec<Vec<usize>>) -> (r: Vec<usize>)
     ensures r@.len() == cls@.len(), forall|c: int| 0 <= c < cls@.len() ==> #[trigger] r@[c] == cls@[c]@.len()
 {
     let mut r: Vec<usize> = Vec::new();

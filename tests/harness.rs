@@ -1,9 +1,17 @@
 // Runs the verified code and compares it with files that dump.cc wrote. This part isn't verified.
+#[path = "../src/arena.rs"]
+mod arena;
+#[path = "../src/breaker.rs"]
+mod breaker;
 #[path = "../src/build.rs"]
 mod build;
+#[path = "../src/fastbuild.rs"]
+mod fastbuild;
 #[path = "../src/trees.rs"]
 mod trees;
+use arena::{force_node, Arena, W};
 use build::*;
+use fastbuild::{break_class_fast, build_arena};
 use std::rc::Rc;
 use trees::*;
 use vstd::prelude::Ghost;
@@ -31,6 +39,20 @@ fn dump(s: &SumN, out: &mut String) {
         let letters: u32 = c.kids.iter().enumerate().filter(|(_, k)| k.is_some()).map(|(i, _)| 1 << i).sum();
         out.push_str(&format!("{} {}\n", c.bound, letters));
         for s in c.kids.iter().flatten() { dump(s, out); }
+    }
+}
+// The same, for a node in an arena.
+fn dump_arena(ar: &Arena, s: u32, out: &mut String) {
+    let kids = |i: u32, n: u32| &ar.v[i as usize + 1..][..n as usize];
+    let mask = |k: &[W]| k.iter().map(|w| 1 << w.y).sum::<u32>();
+    let h = ar.v[s as usize];
+    let cells = kids(s, h.y % 64);
+    out.push_str(&format!("{} {} {}\n", h.y / 64, h.x, mask(cells)));
+    for c in cells {
+        let h = ar.v[c.x as usize];
+        let letters = kids(c.x, h.y);
+        out.push_str(&format!("{} {}\n", h.x, mask(letters)));
+        for s in letters { dump_arena(ar, s.x, out); }
     }
 }
 fn check(what: &str, got: &str, file: &str) {
@@ -77,6 +99,23 @@ fn main() {
     }
     check("forced trees", &forced, &file("forced"));
 
+    // The same three, on nodes in an arena.
+    let build = |dedup| build_arena(&trie, dict.len(), &near, &cls, &pos, dedup, Ghost::assume_new()).unwrap();
+    let dumped = |ar: &Arena, s| { let mut out = String::new(); dump_arena(ar, s, &mut out); out };
+    let (raw_ar, raw_root) = build(false);
+    check("arena tree without dedup", &dumped(&raw_ar, raw_root), &file("raw"));
+    let (mut ar, fast) = build(true);
+    check("arena tree with dedup", &dumped(&ar, fast), &file("tree"));
+    let (mut forced, mut scratch) = (String::new(), vec![]);
+    for l in 0..class[order[0]] {
+        let one = force_node(&mut ar, &mut scratch, fast, order[0] as u32, l as u32).unwrap();
+        dump_arena(&ar, one, &mut forced);
+        let two = force_node(&mut ar, &mut scratch, one, order[1] as u32, 0).unwrap();
+        dump_arena(&ar, two, &mut forced);
+    }
+    check("arena forced trees", &forced, &file("forced"));
+    check("arena tree after forcing", &dumped(&ar, fast), &file("tree"));
+
     let name = |b: &[usize]| b.iter().zip(&cells).map(|(&l, c)| c[l] as char).collect::<String>();
     let show = |out: Vec<Found>| { let mut lines: Vec<String> = out.iter().map(|f| format!("{} {}", f.bound, name(&f.board))).collect(); lines.sort(); lines };
     let lines = show(orderly_bound(&root, &order, &class, cutoff, Ghost::assume_new()));
@@ -85,6 +124,8 @@ fn main() {
         let found = |dedup| show(break_class(&trie, dict.len(), &near, &cls, &order, cutoff, switchover, dedup, Ghost::assume_new(), Ghost::assume_new()).unwrap());
         assert!(show(break_tree(&root, &order, &class, cutoff, switchover, Ghost::assume_new())) == lines, "switchover {switchover}");
         assert!(found(true) == lines, "switchover {switchover}");
+        let fast = |dedup| show(break_class_fast(&trie, dict.len(), &near, &cls, &order, cutoff, switchover, dedup, Ghost::assume_new(), Ghost::assume_new()).unwrap());
+        assert!(fast(true) == lines && fast(false) == found(false), "switchover {switchover}");
         assert!(found(false) == show(orderly_bound(&raw, &order, &class, cutoff, Ghost::assume_new())), "switchover {switchover}");
     }
     let mut cpp: Vec<String> = std::fs::read_to_string(file("boards")).unwrap().lines().map(String::from).collect();

@@ -1,13 +1,12 @@
 #!/bin/bash
 # Compare the verified code with the hybrid-boggle C++ on real board classes. The trees it
-# builds and forces must match the C++ node for node. The boards that it finds must match the
+# builds and forces, in both versions, must match the C++ node for node. The boards that it finds must match the
 # C++ and a check of every board in the class. On every one of those boards, the tree's score
 # must be between the real Boggle score, from the C++, and the Multiboggle score.
 #
 # Then run the verified search on whole board sizes: every 2x2 board, checked by brute force,
-# and some classes of 3x3 boards, checked against break_all's results in 3x3.enable2k.txt:
-# those with boards in them, and every 25th.
-# EVERY=1 searches all of the 3x3 classes, which takes 10 minutes.
+# and every class of 3x3 boards, checked against break_all's results in 3x3.enable2k.txt.
+# EVERY=25 only searches every 25th 3x3 class, and those with boards in them.
 #
 # HYBRID_BOGGLE is a checkout of https://github.com/danvk/hybrid-boggle.
 set -o errexit -o pipefail
@@ -45,5 +44,5 @@ ENABLE2K=$HB/wordlists/enable2k.txt
 python3 tests/ids.py "$HB" "$BUCKETS" build/ids.txt
 build/whole_board ids "$BUCKETS" build/ids.txt || status=1
 build/whole_board 2x2 "$ENABLE2K" || status=1
-build/whole_board 3x3 "$ENABLE2K" "$BUCKETS" 500 tests/3x3.enable2k.txt "${EVERY:-25}" || status=1
+build/whole_board 3x3 "$ENABLE2K" "$BUCKETS" 500 tests/3x3.enable2k.txt "${EVERY:-1}" || status=1
 exit $status

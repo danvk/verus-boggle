@@ -1,4 +1,5 @@
 use crate::build::*;
+use crate::fastbuild::break_class_fast;
 use crate::score::*;
 use crate::trees::*;
 use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse};
@@ -605,7 +606,7 @@ pub fn search_class(id: u64, s: &Setup, bk: &Buckets, order: &Vec<usize>, cutoff
             assert(cls@[c]@ == v@);
         }
     }
-    match break_class(&s.trie, s.words, &s.nbrs, &cls, order, cutoff, switchover, dedup, Ghost(dict), Ghost(ps)) {
+    match break_class_fast(&s.trie, s.words, &s.nbrs, &cls, order, cutoff, switchover, dedup, Ghost(dict), Ghost(ps)) {
         None => false,
         Some(found) => {
             keep_real(&found, &cls, s, cutoff, out, Ghost(dict), Ghost(*bk));
