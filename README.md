@@ -17,6 +17,8 @@ ten times faster, and it's the one that `find_boards` uses:
 - [`src/arena.rs`](src/arena.rs): trees stored in one array, and merging and forcing them.
 - [`src/breaker.rs`](src/breaker.rs): searching one of those trees.
 - [`src/fastbuild.rs`](src/fastbuild.rs): building one from a sorted list of paths.
+- [`src/dedup.rs`](src/dedup.rs): dropping paths that stop mattering after two cells are
+  forced, like the C++ DedupIndex.
 
 And the rest:
 
@@ -101,6 +103,14 @@ About executable Rust:
 - **`force_cell`**: returns exactly the tree that the model's `force` describes, with
   correct cached bounds. Like the C++, it shares subtrees that don't need merging and
   updates bounds incrementally.
+- **`drop_beaten`**: once the first two cells in the split order have letters, a path B is
+  pointless if every board with B also has another path A for the same word. `build_index`
+  lists those paths ahead of time, and `drop_beaten` takes them out of the forced tree. For
+  every board with those two letters, the new tree's score is at most the old one's and
+  at least the board's Boggle score. The proof is that A is always shorter than B, or
+  earlier in the list, so some path for each word is never dropped.
+- **`order_for_class`**: always returns a valid split order. For 4x4 classes made from the
+  usual three buckets it's the C++'s rule, but nothing about the rule is proved or needed.
 - **`break_class_fast`**: the same theorem as `break_class`, for the faster version. It
   gives up, returning `None`, on classes with more than 16 cells or 255 (cell, letter)
   pairs or a cell with more than 8 neighbors, if a bound goes over 2^32 - 1 or a node's
@@ -113,23 +123,21 @@ About executable Rust:
 - **The C++ solver.** The fast version uses the same algorithms and nearly the same layout,
   with 8-byte headers, 4-byte links and a sorted list of packed paths, but it's separate
   code. Only tests connect the two.
-- **The DedupIndex.** The C++ breaker can also drop dominated word paths after forcing
-  two cells. That isn't modeled here.
 - **Cells with one letter.** The C++ leaves them out of its paths. That isn't modeled here.
 - **That the sort sorts.** `fastbuild.rs` has its own quicksort. It's proved not to lose, add
   or change anything, but not to put the list in order. The builder checks the order as it
   goes and gives up if it's wrong, so a bad sort could stop a search but couldn't make it
   miss a board.
-- **How tight the dedup is.** It's proved safe, but not proved to drop every repeat.
+- **How tight the dedup is.** Both kinds are proved safe, but not proved to drop every
+  path that they could.
 - **When the search gives up.** `find_boards` returns `None` if a bound overflows, if the
   buckets miss a letter, or if there are too many classes to number. Nothing says that
   those are the only times.
-- **Split orders.** `find_boards` uses one order for every class. The C++ can pick one for
-  each class. `search_class` is proved for any order.
 - **Uniqueness.** `break_tree` isn't proved to list each board only once.
 - **The published 4x4 results.** Those came from the C++. The theorem is about this code,
-  which hasn't been run on all of 4x4. It takes 1.02 to 1.08 times as long as the C++
-  on the same trees, with neither using the DedupIndex.
+  which hasn't been run on all of 4x4. On the few classes timed so far it takes 1.02
+  to 1.08 times as long as the C++ without an index, and 0.86 to 0.96 times as long when
+  both use one.
 
 ## Running it
 
@@ -139,7 +147,7 @@ the [Verus releases], then:
 ```bash
 export VERUS=/path/to/verus
 ./verify.sh            # check the proofs (20 seconds)
-tests/mutants.py       # break the code 122 ways; Verus must reject each one (8 minutes)
+tests/mutants.py       # break the code 153 ways; Verus must reject each one (8 minutes)
 tests/compare.sh       # compare with the C++ and with brute force (1 minute)
 ```
 

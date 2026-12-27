@@ -5,13 +5,17 @@ mod arena;
 mod breaker;
 #[path = "../src/build.rs"]
 mod build;
+#[path = "../src/dedup.rs"]
+mod dedup;
 #[path = "../src/fastbuild.rs"]
 mod fastbuild;
 #[path = "../src/trees.rs"]
 mod trees;
 use arena::{force_node, Arena};
 use build::*;
+use dedup::drop_beaten;
 use fastbuild::{break_class_fast, build_arena};
+use std::collections::HashMap;
 use std::rc::Rc;
 use trees::*;
 use vstd::prelude::Ghost;
@@ -100,11 +104,11 @@ fn main() {
     check("forced trees", &forced, &file("forced"));
 
     // The same three, on nodes in an arena.
-    let build = |dedup| build_arena(&trie, dict.len(), &near, &cls, &pos, dedup, Ghost::assume_new()).unwrap();
+    let build = |dedup| build_arena(&trie, dict.len(), &near, &cls, &pos, dedup, dedup.then_some((order[0], order[1], 0)), Ghost::assume_new()).unwrap();
     let dumped = |ar: &Arena, s| { let mut out = String::new(); dump_arena(ar, s, &mut out); out };
-    let (raw_ar, raw_root) = build(false);
+    let (raw_ar, raw_root, _) = build(false);
     check("arena tree without dedup", &dumped(&raw_ar, raw_root), &file("raw"));
-    let (mut ar, fast) = build(true);
+    let (mut ar, fast, idx) = build(true);
     check("arena tree with dedup", &dumped(&ar, fast), &file("tree"));
     let mut forced = String::new();
     for l in 0..class[order[0]] {
@@ -114,6 +118,19 @@ fn main() {
         dump_arena(&ar, two, &mut forced);
     }
     check("arena forced trees", &forced, &file("forced"));
+    // Force each pair of letters on the first two cells, then drop the paths that the index lists.
+    let idx = idx.unwrap();
+    let mut mark = vec![0; idx.paths.len()];
+    let mut dropped = String::new();
+    for l0 in 0..class[order[0]] {
+        let one = force_node(&mut ar, fast, order[0] as u32, l0 as u32).unwrap();
+        for l1 in 0..class[order[1]] {
+            let two = force_node(&mut ar, one, order[1] as u32, l1 as u32).unwrap();
+            let less = drop_beaten(&mut ar, two, &idx, &mut mark, l0, l1, Ghost::assume_new()).unwrap();
+            dump_arena(&ar, less, &mut dropped);
+        }
+    }
+    check("arena trees after the index", &dropped, &file("dropped"));
     check("arena tree after forcing", &dumped(&ar, fast), &file("tree"));
 
     let name = |b: &[usize]| b.iter().zip(&cells).map(|(&l, c)| c[l] as char).collect::<String>();
@@ -124,7 +141,7 @@ fn main() {
         let found = |dedup| show(break_class(&trie, dict.len(), &near, &cls, &order, cutoff, switchover, dedup, Ghost::assume_new(), Ghost::assume_new()).unwrap());
         assert!(show(break_tree(&root, &order, &class, cutoff, switchover, Ghost::assume_new())) == lines, "switchover {switchover}");
         assert!(found(true) == lines, "switchover {switchover}");
-        let fast = |dedup| show(break_class_fast(&trie, dict.len(), &near, &cls, &order, cutoff, switchover, dedup, Ghost::assume_new(), Ghost::assume_new()).unwrap());
+        let fast = |dedup| show(break_class_fast(&trie, dict.len(), &near, &cls, &order, cutoff, switchover, dedup, usize::MAX, Ghost::assume_new(), Ghost::assume_new()).unwrap());
         assert!(fast(true) == lines && fast(false) == found(false), "switchover {switchover}");
         assert!(found(false) == show(orderly_bound(&raw, &order, &class, cutoff, Ghost::assume_new())), "switchover {switchover}");
     }
@@ -134,6 +151,10 @@ fn main() {
 
     // Every board in the class: S(B), from the C++'s ordinary Boggle solver, <= F(T, B) <= M(B).
     let mut all = vec![];
+    // With the index, a board's score on the tree can come out anywhere from S(B) to F(T, B).
+    let indexed: Vec<HashMap<String, u32>> = [0, root.bound / 2, root.bound].into_iter().map(|switchover| {
+        break_class_fast(&trie, dict.len(), &near, &cls, &order, cutoff, switchover, true, 0, Ghost::assume_new(), Ghost::assume_new()).unwrap().iter().map(|f| (name(&f.board), f.bound)).collect()
+    }).collect();
     let (mut n, mut repeats, mut dropped) = (0, 0, 0);
     for line in std::fs::read_to_string(file("scores")).unwrap().lines() {
         let (score, board) = line.split_once(' ').unwrap();
@@ -143,6 +164,9 @@ fn main() {
         let m: u32 = (0..16).map(|c| multi(&trie, &bd, &near, c, 0)).sum();
         let f = force(&root, &b);
         assert!(score <= f && f <= m && force(&raw, &b) == m && f <= root.bound, "{board}: {score} {f} {m}");
+        for found in &indexed {
+            match found.get(board) { Some(&x) => assert!(x >= cutoff && score <= x && x <= f, "{board}: {score} {x} {f}"), None => assert!(score < cutoff, "{board} is missing") }
+        }
         n += 1;
         repeats += (score < m) as u32;
         dropped += (f < m) as u32;
@@ -152,5 +176,6 @@ fn main() {
     all.sort();
     assert!(lines == all, "boards don't match brute force");
     println!("  {} boards at or above {cutoff}, same as the C++ and brute force over {n} boards", lines.len());
+    println!("  with the index, {} to {} boards, with every one that really scores {cutoff}", indexed.iter().map(|x| x.len()).min().unwrap(), indexed.iter().map(|x| x.len()).max().unwrap());
     println!("  S <= F <= M on every board; S < M on {repeats}, and dedup helps on {dropped}");
 }

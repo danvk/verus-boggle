@@ -1,5 +1,6 @@
 use crate::arena::*;
 use crate::breaker::break_tree;
+use crate::dedup::{build_index, covers, has_word, keeps_words, Index};
 use crate::build::{boggle_path, boggle_score, boggle_score_upto, cares, cells_of, choice_at, class_ok, dead_scores_nothing, found, found_counts, fresh_cell, from_path, gain, game_ok, entry_ok, letters, look, multi_from, multi_nbrs, multi_score, multi_upto, next_nbr, nv, on_board, on_board_any_order, on_board_push, partial, path_in, picks, positions, push_partial, put, put_bound, same_pairs, sizes, sorted_path, spell, spell_on_board, supported, trie_child, trie_ok, update_bound, update_score, value, value_mono, value_upto, word_of, Cells, Dict, Path, TrieN, Word};
 use crate::trees::{bound, bv, cbound, cbound_upto, corderly, cscore, cwf, in_class, is_order, listed, max, orderly, score, score_upto, wf, Choice, Found, Sum};
 use vstd::prelude::*;
@@ -22,7 +23,7 @@ pub open spec fn path_from(key: u128, i: nat, codes: Codes) -> Path decreases 16
     if i >= 16 || digit(key, i as int) == 0 { seq![] } else { seq![pair(codes, digit(key, i as int))] + path_from(key, i + 1, codes) }
 }
 #[inline(always)]
-fn byte(key: u128, i: usize) -> (r: usize)
+pub fn byte(key: u128, i: usize) -> (r: usize)
     requires i <= 16
     ensures r == digit(key, i as int), r < 256
 {
@@ -82,21 +83,21 @@ proof fn tot_update(rs: Seq<Rec>, i: int, x: Rec, g: spec_fn(Rec) -> nat)
     let u = rs.update(i, x);
     if i == rs.len() - 1 { assert(u.drop_last() =~= rs.drop_last()); } else { assert(u.drop_last() =~= rs.drop_last().update(i, x)); tot_update(rs.drop_last(), i, x, g); }
 }
-proof fn tot_has(rs: Seq<Rec>, i: int, g: spec_fn(Rec) -> nat)
+pub proof fn tot_has(rs: Seq<Rec>, i: int, g: spec_fn(Rec) -> nat)
     requires 0 <= i < rs.len()
     ensures tot(rs, g) >= g(rs[i])
     decreases rs.len()
 { if i < rs.len() - 1 { assert(rs.drop_last()[i] == rs[i]); tot_has(rs.drop_last(), i, g); } }
-proof fn tot_finds(rs: Seq<Rec>, g: spec_fn(Rec) -> nat) -> (i: int)
+pub proof fn tot_finds(rs: Seq<Rec>, g: spec_fn(Rec) -> nat) -> (i: int)
     requires tot(rs, g) > 0
     ensures 0 <= i < rs.len(), g(rs[i]) > 0
     decreases rs.len()
 { if g(rs.last()) > 0 { rs.len() - 1 } else { let i = tot_finds(rs.drop_last(), g); assert(rs.drop_last()[i] == rs[i]); i } }
-proof fn tot_concat(a: Seq<Rec>, b: Seq<Rec>, g: spec_fn(Rec) -> nat)
+pub proof fn tot_concat(a: Seq<Rec>, b: Seq<Rec>, g: spec_fn(Rec) -> nat)
     ensures tot(a + b, g) == tot(a, g) + tot(b, g)
     decreases b.len()
 { if b.len() == 0 { assert(a + b =~= a); } else { assert((a + b).drop_last() =~= a + b.drop_last()); tot_concat(a, b.drop_last(), g); } }
-proof fn tot_split(rs: Seq<Rec>, a: int, b: int, c: int, g: spec_fn(Rec) -> nat)
+pub proof fn tot_split(rs: Seq<Rec>, a: int, b: int, c: int, g: spec_fn(Rec) -> nat)
     requires 0 <= a <= b <= c <= rs.len()
     ensures tot(rs.subrange(a, c), g) == tot(rs.subrange(a, b), g) + tot(rs.subrange(b, c), g)
 { assert(rs.subrange(a, c) =~= rs.subrange(a, b) + rs.subrange(b, c)); tot_concat(rs.subrange(a, b), rs.subrange(b, c), g); }
@@ -111,11 +112,11 @@ proof fn tot_adds(rs: Seq<Rec>, g: spec_fn(Rec) -> nat, h: spec_fn(Rec) -> nat, 
         tot_adds(rs.drop_last(), g, h, sum);
     }
 }
-proof fn tot_same(rs: Seq<Rec>, g: spec_fn(Rec) -> nat, h: spec_fn(Rec) -> nat)
+pub proof fn tot_same(rs: Seq<Rec>, g: spec_fn(Rec) -> nat, h: spec_fn(Rec) -> nat)
     requires forall|i: int| 0 <= i < rs.len() ==> g(#[trigger] rs[i]) == h(rs[i])
     ensures tot(rs, g) == tot(rs, h)
 { tot_adds(rs, h, |r: Rec| 0nat, g); tot_zero(rs, |r: Rec| 0nat); }
-proof fn tot_zero(rs: Seq<Rec>, g: spec_fn(Rec) -> nat)
+pub proof fn tot_zero(rs: Seq<Rec>, g: spec_fn(Rec) -> nat)
     requires forall|i: int| 0 <= i < rs.len() ==> g(#[trigger] rs[i]) == 0
     ensures tot(rs, g) == 0
 { if tot(rs, g) > 0 { let i = tot_finds(rs, g); } }
@@ -143,7 +144,7 @@ fn swap(v: &mut Vec<Rec>, i: usize, j: usize)
 #[inline(always)]
 fn less(a: &Rec, b: &Rec) -> bool { a.key < b.key || (a.key == b.key && a.id < b.id) }
 // Quicksort for v[lo..hi].
-fn sort(v: &mut Vec<Rec>, lo: usize, hi: usize)
+pub fn sort(v: &mut Vec<Rec>, lo: usize, hi: usize)
     requires lo <= hi <= old(v)@.len()
     ensures same_totals(final(v)@, old(v)@)
     decreases hi - lo
@@ -242,7 +243,7 @@ pub open spec fn fits(p: Path, pos: Seq<nat>, d: nat, cells: nat) -> bool { path
 pub open spec fn all_fit(rs: Seq<Rec>, i: nat, codes: Codes, pos: Seq<nat>, d: nat, cells: nat) -> bool { forall|q: int| 0 <= q < rs.len() ==> fits(path_from((#[trigger] rs[q]).key, i, codes), pos, d, cells) }
 pub open spec fn starts(r: Rec, i: nat, codes: Codes, cell: nat) -> bool { 0 < digit(r.key, i as int) <= codes.len() && pair(codes, digit(r.key, i as int)).0 == cell }
 
-proof fn step_down(r: Rec, i: nat, codes: Codes, pos: Seq<nat>, d: nat, cells: nat)
+pub proof fn step_down(r: Rec, i: nat, codes: Codes, pos: Seq<nat>, d: nat, cells: nat)
     requires digit(r.key, i as int) != 0, fits(path_from(r.key, i, codes), pos, d, cells)
     ensures ({
         let (c, l) = pair(codes, digit(r.key, i as int));
@@ -264,7 +265,7 @@ proof fn step_down(r: Rec, i: nat, codes: Codes, pos: Seq<nat>, d: nat, cells: n
 }
 // Giving a node a child that it didn't have.
 pub open spec fn with_kid(s: Sum, cell: int, c: Choice) -> Sum { Sum { points: s.points, kids: s.kids.update(cell, Some(c)) } }
-proof fn with_kid_facts(s: Sum, cell: int, c: Choice, cells: nat, pos: Seq<nat>, d: nat)
+pub proof fn with_kid_facts(s: Sum, cell: int, c: Choice, cells: nat, pos: Seq<nat>, d: nat)
     requires wf(s, cells), 0 <= cell < cells, s.kids[cell] is None, cwf(c, cells), orderly(s, pos, d), pos[cell] >= d, corderly(c, pos, pos[cell])
     ensures wf(with_kid(s, cell, c), cells), orderly(with_kid(s, cell, c), pos, d), bound(with_kid(s, cell, c)) == bound(s) + cbound(c),
         forall|b: Seq<nat>| #[trigger] score(with_kid(s, cell, c), b) == score(s, b) + cscore(c, cell as nat, b),
@@ -276,7 +277,7 @@ proof fn with_kid_facts(s: Sum, cell: int, c: Choice, cells: nat, pos: Seq<nat>,
     assert forall|b: Seq<nat>| #[trigger] score(t, b) == score(s, b) + cscore(c, cell as nat, b) by { update_score(s, t, cell, b, cells); }
 }
 pub open spec fn with_letter(c: Choice, l: int, s: Sum) -> Choice { Choice { kids: c.kids.update(l, Some(s)) } }
-proof fn with_letter_facts(c: Choice, l: int, s: Sum, cells: nat, pos: Seq<nat>, p: nat)
+pub proof fn with_letter_facts(c: Choice, l: int, s: Sum, cells: nat, pos: Seq<nat>, p: nat)
     requires cwf(c, cells), c.kids.len() == 32, 0 <= l < 32, c.kids[l] is None, wf(s, cells), corderly(c, pos, p), orderly(s, pos, p + 1)
     ensures cwf(with_letter(c, l, s), cells), corderly(with_letter(c, l, s), pos, p), cbound(with_letter(c, l, s)) == max(cbound(c), bound(s)),
         forall|cell: nat, b: Seq<nat>| #[trigger] cscore(with_letter(c, l, s), cell, b) == cscore(c, cell, b) + (if b[cell as int] == l { score(s, b) } else { 0 }),
@@ -288,9 +289,9 @@ proof fn with_letter_facts(c: Choice, l: int, s: Sum, cells: nat, pos: Seq<nat>,
 }
 pub open spec fn no_letters() -> Choice { Choice { kids: Seq::new(32, |i: int| None) } }
 proof fn no_letters_bound(n: nat) requires n <= 32 ensures cbound_upto(no_letters(), n) == 0 decreases n { if n > 0 { no_letters_bound((n - 1) as nat); } }
-proof fn leaf_score(p: nat, cells: nat, n: nat, b: Seq<nat>) requires n <= cells ensures score_upto(leaf(p, cells), b, n) == 0 decreases n { if n > 0 { leaf_score(p, cells, (n - 1) as nat, b); } }
+pub proof fn leaf_score(p: nat, cells: nat, n: nat, b: Seq<nat>) requires n <= cells ensures score_upto(leaf(p, cells), b, n) == 0 decreases n { if n > 0 { leaf_score(p, cells, (n - 1) as nat, b); } }
 
-proof fn one_bit_shift() ensures 0 < 1u64 << 0u64 { assert(0 < 1u64 << 0u64) by (bit_vector); }
+pub proof fn one_bit_shift() ensures 0 < 1u64 << 0u64 { assert(0 < 1u64 << 0u64) by (bit_vector); }
 fn build_sum(ar: &mut Arena, scratch: &mut Vec<u32>, recs: &Vec<Rec>, a: usize, b: usize, i: usize, codes: &Vec<(u8, u8)>, Ghost(pos): Ghost<Seq<nat>>, Ghost(d): Ghost<nat>) -> (r: Option<u32>)
     requires old(ar).ok(), a <= b <= recs@.len(), i <= 16, all_fit(recs@.subrange(a as int, b as int), i as nat, codes@, pos, d, old(ar).cells@)
     ensures r is Some ==> final(ar).ok() && grows(*old(ar), *final(ar)) && final(ar).has_sum(r->0) && final(scratch)@ == old(scratch)@ && orderly(final(ar).sum(r->0), pos, d)
@@ -471,7 +472,7 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<u32>, recs: &Vec<Rec>, a: usiz
     proof { grows_trans(ar0, ar2, *ar); }
     Some(r)
 }
-proof fn no_letters_facts(cells: nat, pos: Seq<nat>, p: nat)
+pub proof fn no_letters_facts(cells: nat, pos: Seq<nat>, p: nat)
     ensures cwf(no_letters(), cells), corderly(no_letters(), pos, p), cbound(no_letters()) == 0, forall|c: nat, b: Seq<nat>| #[trigger] cscore(no_letters(), c, b) == 0
 { no_letters_bound(32); }
 
@@ -868,7 +869,7 @@ proof fn still_ok(a: Seq<Rec>, b: Seq<Rec>, dict: Dict, codes: Codes, pos: Seq<u
 }
 pub open spec fn only(w: Word) -> spec_fn(Word) -> nat { |x: Word| if x == w { 1 } else { 0 } }
 // If every word on the board has a path in the list, the list is worth at least S(B).
-proof fn listed_words_count(rs: Seq<Rec>, codes: Codes, nbrs: Seq<Seq<nat>>, dict: Dict, bd: Seq<nat>, b: Seq<nat>, n: nat)
+pub proof fn listed_words_count(rs: Seq<Rec>, codes: Codes, nbrs: Seq<Seq<nat>>, dict: Dict, bd: Seq<nat>, b: Seq<nat>, n: nat)
     requires n <= dict.len(), forall|w: Word| found(nbrs, w, bd) && #[trigger] value(dict)(w) > 0 ==> tot(rs, mark(only(w), dict, codes, b)) > 0
     ensures boggle_score_upto(nbrs, dict, bd, n) <= tot(rs, mark(|w: Word| value_upto(dict, n, w), dict, codes, b))
     decreases n
@@ -887,16 +888,46 @@ proof fn listed_words_count(rs: Seq<Rec>, codes: Codes, nbrs: Seq<Seq<nat>>, dic
         }
     }
 }
+// c0 and c1 are the first two cells in the split order.
+pub open spec fn first_two(c0: usize, c1: usize, pos: Seq<nat>, cells: nat) -> bool {
+    c0 < cells && c1 < cells && pos[c0 as int] == 0 && pos[c1 as int] == 1 && (forall|x: int| 0 <= x < cells && x != c0 ==> #[trigger] pos[x] != 0) && forall|x: int| 0 <= x < cells && x != c1 ==> #[trigger] pos[x] != 1
+}
+proof fn keeps_itself(kept: Seq<Rec>, codes: Codes, b: Seq<nat>)
+    ensures keeps_words(kept, kept, codes, b)
+{ assert forall|i: int| 0 <= i < kept.len() && #[trigger] on_board(path_from(kept[i].key, 0, codes), b) implies has_word(kept, kept[i].id, codes, b) by { assert(kept[i].id == kept[i].id); } }
+// Part of a list that still has every word on the board is still worth at least S(B).
+proof fn enough_paths(rs: Seq<Rec>, kept: Seq<Rec>, codes: Codes, nbrs: Seq<Seq<nat>>, dict: Dict, bd: Seq<nat>, b: Seq<nat>, pos: Seq<usize>)
+    requires keeps_words(rs, kept, codes, b), recs_ok(kept, dict, codes, pos), forall|w: Word| found(nbrs, w, bd) && #[trigger] value(dict)(w) > 0 ==> tot(kept, mark(only(w), dict, codes, b)) > 0
+    ensures boggle_score(nbrs, dict, bd) <= tot(rs, worth(b, 0, codes))
+{
+    let v = value(dict);
+    assert forall|w: Word| found(nbrs, w, bd) && #[trigger] value(dict)(w) > 0 implies tot(rs, mark(only(w), dict, codes, b)) > 0 by {
+        let g = mark(only(w), dict, codes, b);
+        let i = tot_finds(kept, g);
+        assert(on_board(path_from(kept[i].key, 0, codes), b));
+        let m = choose|m: int| 0 <= m < rs.len() && (#[trigger] rs[m]).id == kept[i].id && on_board(path_from(rs[m].key, 0, codes), b);
+        tot_has(rs, m, g);
+    }
+    listed_words_count(rs, codes, nbrs, dict, bd, b, dict.len());
+    assert(v =~= |w: Word| value_upto(dict, dict.len(), w));
+    assert forall|m: int| 0 <= m < rs.len() implies worth(b, 0, codes)(#[trigger] rs[m]) == mark(v, dict, codes, b)(rs[m]) by { let i = choose|i: int| 0 <= i < kept.len() && kept[i] == rs[m]; assert(rec_ok(kept[i], dict, codes, pos)); }
+    tot_same(rs, worth(b, 0, codes), mark(v, dict, codes, b));
+}
+// With `index`, which is the first two cells in the split order and a number of paths, this also
+// makes an index for classes with at least that many paths.
 // The theorem is the same as build.rs's: the tree is orderly, and on every board in the class its
 // score is M(B), or with dedup, something from S(B) to M(B).
-pub fn build_arena(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Vec<usize>>, pos: &Vec<usize>, dedup: bool, Ghost(dict): Ghost<Dict>) -> (r: Option<(Arena, u32)>)
-    requires class_ok(nbrs@, cls@, pos@), forall|c: int| 0 <= c < pos@.len() ==> #[trigger] pos@[c] < pos@.len(), trie_ok(*t, dict, seq![]), words == dict.len()
+pub fn build_arena(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Vec<usize>>, pos: &Vec<usize>, dedup: bool, index: Option<(usize, usize, usize)>, Ghost(dict): Ghost<Dict>) -> (r: Option<(Arena, u32, Option<Index>)>)
+    requires class_ok(nbrs@, cls@, pos@), forall|c: int| 0 <= c < pos@.len() ==> #[trigger] pos@[c] < pos@.len(), trie_ok(*t, dict, seq![]), words == dict.len(),
+        index is Some ==> dedup && first_two((index->0).0, (index->0).1, bv(pos@), cls@.len()),
     ensures r is Some ==> ({
-        let (ar, root) = r->0;
+        let (ar, root, idx) = r->0;
         let s = ar.sum(root);
-        ar.ok() && ar.cells@ == cls@.len() && ar.has_sum(root) && orderly(s, bv(pos@), 0) && forall|b: Seq<nat>| #[trigger] picks(b, cls@) ==> ({
+        ar.ok() && ar.cells@ == cls@.len() && ar.has_sum(root) && orderly(s, bv(pos@), 0) && (idx is Some ==> index is Some && idx->0.ok(bv(pos@), cls@.len()) && idx->0.c0 == (index->0).0 && idx->0.c1 == (index->0).1)
+            && forall|b: Seq<nat>| #[trigger] picks(b, cls@) ==> ({
             let bd = letters(cls@, b);
             boggle_score(nv(nbrs@), dict, bd) <= score(s, b) <= multi_score(nv(nbrs@), dict, bd) && (!dedup ==> score(s, b) == multi_score(nv(nbrs@), dict, bd))
+                && (idx is Some ==> score(s, b) == tot(idx->0.kept@, worth(b, 0, idx->0.codes@)) && covers(idx->0.kept@, idx->0.codes@, boggle_score(nv(nbrs@), dict, bd), b))
         })
     })
 {
@@ -916,6 +947,10 @@ pub fn build_arena(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Ve
         assert(kept.subrange(0, kept.len() as int) =~= kept);
         assert forall|q: int| 0 <= q < kept.len() implies fits(path_from((#[trigger] kept[q]).key, 0, codes), bv(pos@), 0, cls@.len()) by { assert(rec_ok(kept[q], dict, codes, pos@)); }
     }
+    let idx = match index {
+        Some((c0, c1, min)) if recs.len() >= min => Some(build_index(&recs, &cx.codes, words, c0, c1, cx.base[c0], cx.base[c1], Ghost(bv(pos@)), Ghost(cls@.len()))?),
+        _ => None,
+    };
     let mut ar = new_arena(cls.len());
     let mut scratch: Vec<u32> = Vec::new();
     let root = build_sum(&mut ar, &mut scratch, &recs, 0, recs.len(), 0, &cx.codes, Ghost(bv(pos@)), Ghost(0))?;
@@ -926,6 +961,7 @@ pub fn build_arena(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Ve
         assert forall|b: Seq<nat>| #[trigger] picks(b, cls@) implies ({
             let bd = letters(cls@, b);
             boggle_score(g, dict, bd) <= score(s, b) <= multi_score(g, dict, bd) && (!dedup ==> score(s, b) == multi_score(g, dict, bd))
+                && (idx is Some ==> score(s, b) == tot(idx->0.kept@, worth(b, 0, idx->0.codes@)) && covers(idx->0.kept@, idx->0.codes@, boggle_score(g, dict, bd), b))
         }) by {
             let bd = letters(cls@, b);
             assert(cares(v, dict, b, cls@));
@@ -938,14 +974,18 @@ pub fn build_arena(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Ve
                 found_counts(g, only(w), bd, w, cls@.len());
                 assert(tot(all, mark(only(w), dict, codes, b)) == multi_upto(g, only(w), bd, cls@.len()));
             }
-            listed_words_count(kept, codes, g, dict, bd, b, dict.len());
             assert(value(dict) =~= |w: Word| value_upto(dict, dict.len(), w));
+            assert(covers(kept, codes, boggle_score(g, dict, bd), b)) by {
+                assert forall|rs: Seq<Rec>| #[trigger] keeps_words(rs, kept, codes, b) implies boggle_score(g, dict, bd) <= tot(rs, worth(b, 0, codes)) by { enough_paths(rs, kept, codes, g, dict, bd, b, pos@); }
+            }
+            keeps_itself(kept, codes, b);
         }
     }
-    Some((ar, root))
+    Some((ar, root, idx))
 }
-// build.rs's break_class, with the same theorem.
-pub fn break_class_fast(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Vec<usize>>, order: &Vec<usize>, cutoff: u32, switchover: u32, dedup: bool, Ghost(dict): Ghost<Dict>, Ghost(ps): Ghost<Seq<nat>>) -> (r: Option<Vec<Found>>)
+// build.rs's break_class, with the same theorem. With dedup, classes with at least index_min paths
+// get an index of paths to drop once the first two cells have letters.
+pub fn break_class_fast(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Vec<usize>>, order: &Vec<usize>, cutoff: u32, switchover: u32, dedup: bool, index_min: usize, Ghost(dict): Ghost<Dict>, Ghost(ps): Ghost<Seq<nat>>) -> (r: Option<Vec<Found>>)
     requires game_ok(nbrs@, cls@), order@.len() == cls@.len(), is_order(order@, ps), trie_ok(*t, dict, seq![]), words == dict.len()
     ensures r is Some ==> ({
         let out = r->0@;
@@ -967,9 +1007,27 @@ pub fn break_class_fast(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &V
         }
     }
     let class = sizes(cls);
-    let (mut ar, tree) = build_arena(t, words, nbrs, cls, &pos, dedup, Ghost(dict))?;
+    let index = if dedup && order.len() >= 2 { Some((order[0], order[1], index_min)) } else { None };
+    proof {
+        if index is Some {
+            let (c0, c1) = (order@[0], order@[1]);
+            assert(ps[c0 as int] == 0 && ps[c1 as int] == 1);
+            assert forall|x: int| 0 <= x < cls@.len() && x != c0 implies #[trigger] ps[x] != 0 by { assert(order@[ps[x] as int] == x); }
+            assert forall|x: int| 0 <= x < cls@.len() && x != c1 implies #[trigger] ps[x] != 1 by { assert(order@[ps[x] as int] == x); }
+        }
+    }
+    let (mut ar, tree, idx) = build_arena(t, words, nbrs, cls, &pos, dedup, index, Ghost(dict))?;
     let ghost s = ar.sum(tree);
-    let out = break_tree(&mut ar, tree, order, &class, cutoff, switchover, Ghost(ps))?;
+    let ghost low = |b: Seq<nat>| if dedup { boggle_score(nv(nbrs@), dict, letters(cls@, b)) } else { score(s, b) };
+    proof {
+        assert forall|b: Seq<nat>| #[trigger] in_class(b, class@) implies picks(b, cls@) by { assert forall|c: int| 0 <= c < cls@.len() implies #[trigger] b[c] < cls@[c]@.len() by { assert(b[c] < class@[c]); } }
+    }
+    let ix = match &idx { None => None, Some(x) => Some(x) };
+    proof {
+        assert forall|b: Seq<nat>| ix is Some && #[trigger] in_class(b, class@) implies score(s, b) == tot(ix->0.kept@, worth(b, 0, ix->0.codes@)) && covers(ix->0.kept@, ix->0.codes@, low(b), b) by { assert(picks(b, cls@)); }
+        assert(bv(pos@) == ps);
+    }
+    let out = break_tree(&mut ar, tree, order, &class, cutoff, switchover, ix, Ghost(ps), Ghost(low))?;
     proof {
         assert forall|b: Seq<nat>| #[trigger] in_class(b, class@) == picks(b, cls@) by {
             if in_class(b, class@) { assert forall|c: int| 0 <= c < cls@.len() implies #[trigger] b[c] < cls@[c]@.len() by { assert(b[c] < class@[c]); } }

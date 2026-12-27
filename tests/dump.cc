@@ -57,6 +57,17 @@ int main(int argc, char** argv) {
     Dump(forced, one);
     Dump(forced, one->OrderlyForceCell(order[1], 0, *arena));
   }
+  // The same trees with every pair of letters, less the paths that the DedupIndex drops.
+  auto indexed = tb.BuildTree(*arena, false, 1);
+  auto index = tb.TakeDedupIndex();
+  auto dropped = file("dropped");
+  for (int l0 = 0; l0 < cells[order[0]].size(); l0++) {
+    auto one = indexed->OrderlyForceCell(order[0], l0, *arena);
+    for (int l1 = 0; l1 < cells[order[1]].size(); l1++) {
+      auto two = one->OrderlyForceCell(order[1], l1, *arena);
+      Dump(dropped, index->Subtract(two, l0, l1, *arena));
+    }
+  }
   auto boards = file("boards");
   for (auto& [score, board] : root->OrderlyBound(atoi(argv[4]), cells, order, {})) {
     boards << score << " " << board << "\n";

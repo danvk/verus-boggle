@@ -180,7 +180,7 @@ proof fn ones_on(m: u32, c: u32)
         ones_on(r, c);
     }
 }
-proof fn bit_off(m: u32, c: u32)
+pub proof fn bit_off(m: u32, c: u32)
     requires c < 32
     ensures forall|i: nat| #[trigger] bit(m & !(1u32 << c), i) == (bit(m, i) && i != c)
 {
@@ -192,7 +192,7 @@ proof fn header(p: u32, m: u32)
     requires p <= 0xffff, m <= 0xffff
     ensures ((p << 16) | m) >> 16 == p, ((p << 16) | m) & 0xffff == m
 { assert(((p << 16) | m) >> 16 == p && ((p << 16) | m) & 0xffff == m) by (bit_vector) requires p <= 0xffff, m <= 0xffff; }
-proof fn half(y: u32)
+pub proof fn half(y: u32)
     ensures y & 0xffff <= 0xffff, y >> 16 <= 0xffff
 { assert(y & 0xffff <= 0xffff && y >> 16 <= 0xffff) by (bit_vector); }
 
@@ -521,7 +521,7 @@ pub fn add_choice(ar: &mut Arena, scratch: &mut Vec<u32>, from: usize, mask: u32
     Some(at as u32)
 }
 pub proof fn few_ones(m: u32) ensures ones(m) <= 32 { rank_all(m); }
-proof fn low_half<T>(m: u32, kids: Seq<Option<T>>)
+pub proof fn low_half<T>(m: u32, kids: Seq<Option<T>>)
     requires has(m, kids), kids.len() <= 16
     ensures m <= 0xffff
 {

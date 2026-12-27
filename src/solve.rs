@@ -587,7 +587,111 @@ fn keep_real(found: &Vec<Found>, cls: &Vec<Vec<usize>>, s: &Setup, cutoff: u32, 
     }
 }
 // One board class. Returns false if it had to give up.
-pub fn search_class(id: u64, s: &Setup, bk: &Buckets, order: &Vec<usize>, cutoff: u32, switchover: u32, dedup: bool, out: &mut Vec<Found>, Ghost(dict): Ghost<Dict>, Ghost(ps): Ghost<Seq<nat>>) -> (ok: bool)
+// ---------------------------------------------------------------------------
+// A split order for each class, as in split_order_for_class. Splitting a cell early multiplies the
+// work below it by its number of letters, so this puts off the cells with 12 rare consonants. The
+// rule was only tuned for 4x4 boards with these three buckets on the middle and edges, and any
+// other class gets the standard order. Nothing about the rule matters to the proof: its answer
+// is checked, and the search is right for any order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind { Vowels, Common, Rare, Other }
+fn kind_of(letters: &Vec<usize>) -> Kind {
+    let mut m: u32 = 0;
+    let mut i = 0;
+    while i < letters.len() decreases letters@.len() - i { if letters[i] >= 26 { return Kind::Other; } m = m | (1u32 << (letters[i] as u32)); i += 1; }
+    // aeijou, hklnrsty and bcdfgmpqvwxz
+    if m == 0x0010_4311 { Kind::Vowels } else if m == 0x010e_2c80 { Kind::Common } else if m == 0x02e1_906e { Kind::Rare } else { Kind::Other }
+}
+fn is_middle(c: usize) -> bool { c == 5 || c == 6 || c == 9 || c == 10 }
+fn is_corner(c: usize) -> bool { c == 0 || c == 3 || c == 12 || c == 15 }
+// Add the cells of one kind, in the standard order.
+fn add_kind(order: &Vec<usize>, kinds: &Vec<Kind>, vowels: bool, common: bool, middle: bool, out: &mut Vec<usize>) {
+    let mut i = 0;
+    while i < order.len()
+        decreases order@.len() - i
+    {
+        let c = order[i];
+        if c < kinds.len() && !is_corner(c) && is_middle(c) == middle {
+            let wanted = match kinds[c] { Kind::Vowels => vowels, Kind::Common => common, _ => !vowels && !common };
+            if wanted { out.push(c); }
+        }
+        i += 1;
+    }
+}
+fn order_by_rule(cls: &Vec<Vec<usize>>, order: &Vec<usize>) -> (r: Option<Vec<usize>>)
+{
+    if cls.len() != 16 || order.len() != 16 { return None; }
+    let mut kinds: Vec<Kind> = Vec::new();
+    let mut vowels = 0;
+    while kinds.len() < 16
+        invariant kinds@.len() <= 16, cls@.len() == 16, vowels <= kinds@.len(),
+        decreases 16 - kinds@.len()
+    {
+        let c = kinds.len();
+        let k = kind_of(&cls[c]);
+        if !is_corner(c) { match k { Kind::Other => { return None; } Kind::Vowels => { vowels += 1; } _ => {} } }
+        kinds.push(k);
+    }
+    // With more vowel cells than this, the standard order is usually faster.
+    if vowels > 6 { return None; }
+    let mut out: Vec<usize> = Vec::new();
+    let mut edges: Vec<usize> = Vec::new();
+    add_kind(order, &kinds, true, false, true, &mut out);
+    add_kind(order, &kinds, false, true, true, &mut out);
+    add_kind(order, &kinds, true, false, false, &mut edges);
+    add_kind(order, &kinds, false, true, false, &mut edges);
+    let mut i = 0;
+    while i < edges.len()
+        decreases edges@.len() - i
+    {
+        if i == 2 { add_kind(order, &kinds, false, false, true, &mut out); }
+        out.push(edges[i]);
+        i += 1;
+    }
+    if edges.len() <= 2 { add_kind(order, &kinds, false, false, true, &mut out); }
+    add_kind(order, &kinds, false, false, false, &mut out);
+    i = 0;
+    while i < order.len()
+        decreases order@.len() - i
+    { if is_corner(order[i]) { out.push(order[i]); } i += 1; }
+    Some(out)
+}
+// Check that a list has every cell once.
+fn check_order(order: &Vec<usize>, n: usize) -> (r: Option<Ghost<Seq<nat>>>)
+    ensures r is Some ==> is_order(order@, r->0@) && order@.len() == n
+{
+    if order.len() != n { return None; }
+    let mut pos: Vec<usize> = vec![0; n];
+    let mut i = 0;
+    while i < n
+        invariant i <= n, order@.len() == n, pos@.len() == n,
+        decreases n - i
+    { if order[i] >= n { return None; } pos.set(order[i], i); i += 1; }
+    i = 0;
+    while i < n
+        invariant i <= n, order@.len() == n, pos@.len() == n, forall|j: int| 0 <= j < i ==> #[trigger] order@[j] < n && pos@[order@[j] as int] == j, forall|c: int| 0 <= c < i ==> #[trigger] pos@[c] < n && order@[pos@[c] as int] == c,
+        decreases n - i
+    {
+        if order[i] >= n || pos[order[i]] != i || pos[i] >= n || order[pos[i]] != i { return None; }
+        i += 1;
+    }
+    let ghost ps = bv(pos@);
+    assert forall|c: int| 0 <= c < ps.len() implies #[trigger] ps[c] < ps.len() && order@[ps[c] as int] == c by { assert(pos@[c] < n); }
+    Some(Ghost(ps))
+}
+// The order to use for a class. Ties follow `order`.
+pub fn order_for_class(cls: &Vec<Vec<usize>>, order: &Vec<usize>, Ghost(ps): Ghost<Seq<nat>>) -> (r: (Vec<usize>, Ghost<Seq<nat>>))
+    requires is_order(order@, ps)
+    ensures is_order(r.0@, r.1@), r.0@.len() == order@.len()
+{
+    if let Some(best) = order_by_rule(cls, order) {
+        if let Some(p) = check_order(&best, order.len()) { return (best, p); }
+    }
+    (copy(order), Ghost(ps))
+}
+
+// Search one class, if it's canonical. With `per_class`, 4x4 classes get their own split orders.
+pub fn search_class(id: u64, s: &Setup, bk: &Buckets, order: &Vec<usize>, cutoff: u32, switchover: u32, dedup: bool, index_min: usize, per_class: bool, out: &mut Vec<Found>, Ghost(dict): Ghost<Dict>, Ghost(ps): Ghost<Seq<nat>>) -> (ok: bool)
     requires setup_ok(*s, dict, *bk), is_order(order@, ps), order@.len() == s.w * s.h, all_real(old(out)@, nv(s.nbrs@), dict, s.w as nat, s.h as nat, cutoff as nat)
     ensures extends(final(out)@, old(out)@), all_real(final(out)@, nv(s.nbrs@), dict, s.w as nat, s.h as nat, cutoff as nat),
         ok ==> forall|bd: Seq<nat>| #[trigger] in_class_id(bd, id as nat, *s, *bk) && boggle_score(nv(s.nbrs@), dict, bd) >= cutoff ==> listed(final(out)@, 0, bd),
@@ -606,7 +710,8 @@ pub fn search_class(id: u64, s: &Setup, bk: &Buckets, order: &Vec<usize>, cutoff
             assert(cls@[c]@ == v@);
         }
     }
-    match break_class_fast(&s.trie, s.words, &s.nbrs, &cls, order, cutoff, switchover, dedup, Ghost(dict), Ghost(ps)) {
+    let (order, Ghost(ps)) = if per_class && w == 4 && h == 4 { order_for_class(&cls, order, Ghost(ps)) } else { (copy(order), Ghost(ps)) };
+    match break_class_fast(&s.trie, s.words, &s.nbrs, &cls, &order, cutoff, switchover, dedup, index_min, Ghost(dict), Ghost(ps)) {
         None => false,
         Some(found) => {
             keep_real(&found, &cls, s, cutoff, out, Ghost(dict), Ghost(*bk));
@@ -653,7 +758,7 @@ pub proof fn all_classes_find_everything(out: Seq<Found>, s: Setup, dict: Dict, 
 }
 // Every board of this size that scores at least the cutoff is listed, up to rotation and
 // reflection. Everything listed is a board that scores that much, with its real score.
-pub fn find_boards(dict: &Vec<(Vec<usize>, u32)>, w: usize, h: usize, bk: &Buckets, order: &Vec<usize>, cutoff: u32, switchover: u32, dedup: bool, Ghost(ps): Ghost<Seq<nat>>) -> (r: Option<Vec<Found>>)
+pub fn find_boards(dict: &Vec<(Vec<usize>, u32)>, w: usize, h: usize, bk: &Buckets, order: &Vec<usize>, cutoff: u32, switchover: u32, dedup: bool, index_min: usize, per_class: bool, Ghost(ps): Ghost<Seq<nat>>) -> (r: Option<Vec<Found>>)
     requires 0 < w <= 8, 0 < h <= 8, dict_ok(dict@), distinct_words(dv(dict@)), is_order(order@, ps), order@.len() == w * h
     ensures r is Some ==> exists|nbrs: Seq<Seq<nat>>| #[trigger] is_grid(nbrs, w as nat, h as nat) && all_real(r->0@, nbrs, dv(dict@), w as nat, h as nat, cutoff as nat)
         && forall|bd: Seq<nat>| is_board(bd, w as nat, h as nat) && boggle_score(nbrs, dv(dict@), bd) >= cutoff ==> #[trigger] listed_up_to_symmetry(r->0@, bd, w as nat, h as nat),
@@ -670,7 +775,7 @@ pub fn find_boards(dict: &Vec<(Vec<usize>, u32)>, w: usize, h: usize, bk: &Bucke
                 decreases s.total - id
             {
                 let ghost out0 = out@;
-                if !search_class(id, &s, bk, order, cutoff, switchover, dedup, &mut out, Ghost(d), Ghost(ps)) { return None; }
+                if !search_class(id, &s, bk, order, cutoff, switchover, dedup, index_min, per_class, &mut out, Ghost(d), Ghost(ps)) { return None; }
                 proof { assert forall|i: nat, bd: Seq<nat>| i < id + 1 && #[trigger] in_class_id(bd, i, s, *bk) && boggle_score(nv(s.nbrs@), d, bd) >= cutoff implies listed(out@, 0, bd) by { if i < id { listed_extends(out@, out0, bd); } } }
                 id += 1;
             }

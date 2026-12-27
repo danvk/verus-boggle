@@ -1,4 +1,6 @@
 use crate::arena::*;
+use crate::dedup::{covers, drop_beaten, Index};
+use crate::fastbuild::{tot, worth};
 use crate::trees::*;
 use vstd::prelude::*;
 verus! {
@@ -409,16 +411,37 @@ fn bound_rest(ar: &Arena, tree: u32, d: usize, order: &Vec<usize>, class: &Vec<u
         }
     }
 }
-fn attack_tree(ar: &mut Arena, tree: u32, d: usize, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, switchover: u32, choices: &mut Vec<usize>, out: &mut Vec<Found>, Ghost(pos): Ghost<Seq<nat>>) -> (ok: bool)
+// What's found when paths may be dropped along the way. low(b) is a floor for board b: every board
+// where that's at least the cutoff is listed, and what's listed for a board is between its floor
+// and its score on the tree. Without dropping, the floor is the score.
+pub type Floor = spec_fn(Seq<nat>) -> nat;
+pub open spec fn floor_ok(low: Floor, t: Sum, choices: Seq<usize>, pos: Seq<nat>, d: nat, class: Seq<usize>) -> bool { forall|b: Seq<nat>| in_class(b, class) && #[trigger] compatible(b, choices, pos, d) ==> low(b) <= score(t, b) }
+pub open spec fn floor_exact(out: Seq<Found>, from: int, t: Sum, low: Floor, choices: Seq<usize>, pos: Seq<nat>, d: nat, class: Seq<usize>, cutoff: nat) -> bool {
+    forall|i: int| from <= i < out.len() ==> ({
+        let b = bv((#[trigger] out[i]).board@);
+        in_class(b, class) && compatible(b, choices, pos, d) && cutoff <= out[i].bound && low(b) <= out[i].bound <= score(t, b)
+    })
+}
+pub open spec fn floor_wants(b: Seq<nat>, low: Floor, choices: Seq<usize>, pos: Seq<nat>, d: nat, class: Seq<usize>, cutoff: nat) -> bool { in_class(b, class) && compatible(b, choices, pos, d) && low(b) >= cutoff }
+pub open spec fn floor_complete(out: Seq<Found>, from: int, low: Floor, choices: Seq<usize>, pos: Seq<nat>, d: nat, class: Seq<usize>, cutoff: nat) -> bool {
+    forall|b: Seq<nat>| floor_wants(b, low, choices, pos, d, class, cutoff) ==> #[trigger] listed(out, from, b)
+}
+// The index goes with this tree, and dropping what it lists can't take a board below its floor.
+pub open spec fn index_fits(idx: Option<&Index>, t: Sum, low: Floor, order: Seq<usize>, choices: Seq<usize>, pos: Seq<nat>, d: nat, class: Seq<usize>) -> bool {
+    idx is Some ==> d < 2 && order.len() >= 2 && idx->0.ok(pos, order.len()) && idx->0.c0 == order[0] && idx->0.c1 == order[1]
+        && forall|b: Seq<nat>| in_class(b, class) && #[trigger] compatible(b, choices, pos, d) ==> score(t, b) == tot(idx->0.kept@, worth(b, 0, idx->0.codes@)) && covers(idx->0.kept@, idx->0.codes@, low(b), b)
+}
+fn attack_tree(ar: &mut Arena, tree: u32, d: usize, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, switchover: u32, idx: Option<&Index>, mark: &mut Vec<u32>, choices: &mut Vec<usize>, out: &mut Vec<Found>, Ghost(pos): Ghost<Seq<nat>>, Ghost(low): Ghost<Floor>) -> (ok: bool)
     requires
         is_order(order@, pos), class@.len() == order@.len(), d <= order@.len(), forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
         old(ar).ok(), old(ar).cells@ == order@.len(), old(ar).has_sum(tree), orderly(old(ar).sum(tree), pos, d as nat),
         old(choices)@.len() == order@.len(), forall|c: int| 0 <= c < pos.len() && pos[c] < d ==> #[trigger] old(choices)@[c] < class@[c],
+        floor_ok(low, old(ar).sum(tree), old(choices)@, pos, d as nat, class@), index_fits(idx, old(ar).sum(tree), low, order@, old(choices)@, pos, d as nat, class@),
     ensures ok ==> final(ar).ok() && grows(*old(ar), *final(ar)) && final(ar).same(*old(ar)),
         ok ==> final(choices)@.len() == old(choices)@.len() && forall|c: int| 0 <= c < pos.len() && pos[c] < d ==> #[trigger] final(choices)@[c] == old(choices)@[c],
         ok ==> extends(final(out)@, old(out)@),
-        ok ==> tree_exact(final(out)@, old(out)@.len() as int, old(ar).sum(tree), old(choices)@, pos, d as nat, class@, cutoff as nat),
-        ok ==> tree_complete(final(out)@, old(out)@.len() as int, old(ar).sum(tree), old(choices)@, pos, d as nat, class@, cutoff as nat),
+        ok ==> floor_exact(final(out)@, old(out)@.len() as int, old(ar).sum(tree), low, old(choices)@, pos, d as nat, class@, cutoff as nat),
+        ok ==> floor_complete(final(out)@, old(out)@.len() as int, low, old(choices)@, pos, d as nat, class@, cutoff as nat),
     decreases order@.len() - d
 {
     let ghost ar0 = *ar;
@@ -429,11 +452,14 @@ fn attack_tree(ar: &mut Arena, tree: u32, d: usize, order: &Vec<usize>, class: &
     let ghost ch0 = choices@;
     let ghost out0 = out@;
     if bnd < cutoff {
-        proof { assert forall|b: Seq<nat>| tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) implies #[trigger] listed(out@, out0.len() as int, b) by { bound_is_sound(t, b); } }
+        proof { assert forall|b: Seq<nat>| floor_wants(b, low, ch0, pos, d as nat, class@, cutoff as nat) implies #[trigger] listed(out@, out0.len() as int, b) by { bound_is_sound(t, b); } }
         return true;
     }
     if bnd <= switchover || d == order.len() {
         bound_rest(ar, tree, d, order, class, cutoff, choices, out, Ghost(pos));
+        proof {
+            assert forall|b: Seq<nat>| floor_wants(b, low, ch0, pos, d as nat, class@, cutoff as nat) implies #[trigger] listed(out@, out0.len() as int, b) by { assert(tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat)); }
+        }
         return true;
     }
     let cell = order[d];
@@ -446,8 +472,9 @@ fn attack_tree(ar: &mut Arena, tree: u32, d: usize, order: &Vec<usize>, class: &
             forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
             n <= 32, ar0.ok(), ar.ok(), grows(ar0, *ar), ar.same(ar0), tip == ar.tip, ar.cells@ == n, ar0 == *old(ar), ar.has_sum(tree), t == ar.sum(tree), wf(t, n), orderly(t, pos, d as nat),
             choices@.len() == n, ch0.len() == n, forall|c: int| 0 <= c < n && pos[c] < d ==> #[trigger] choices@[c] == ch0[c], forall|c: int| 0 <= c < n && pos[c] < d ==> #[trigger] ch0[c] < class@[c],
-            extends(out@, out0), tree_exact(out@, out0.len() as int, t, ch0, pos, d as nat, class@, cutoff as nat),
-            forall|b: Seq<nat>| tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) && b[cell as int] < l ==> #[trigger] listed(out@, out0.len() as int, b),
+            floor_ok(low, t, ch0, pos, d as nat, class@), index_fits(idx, t, low, order@, ch0, pos, d as nat, class@),
+            extends(out@, out0), floor_exact(out@, out0.len() as int, t, low, ch0, pos, d as nat, class@, cutoff as nat),
+            forall|b: Seq<nat>| floor_wants(b, low, ch0, pos, d as nat, class@, cutoff as nat) && b[cell as int] < l ==> #[trigger] listed(out@, out0.len() as int, b),
         decreases class@[cell as int] - l
     {
         let ghost (out1, ar1) = (out@, *ar);
@@ -462,31 +489,53 @@ fn attack_tree(ar: &mut Arena, tree: u32, d: usize, order: &Vec<usize>, class: &
             force_orderly(t, cell as int, l as int, pos, n);
             assert forall|c: int| 0 <= c < n && pos[c] < d + 1 implies #[trigger] ch1[c] < class@[c] by { if pos[c] == d { assert(order@[pos[c] as int] == c); } else { assert(ch0[c] < class@[c]); } }
         }
-        let ok = attack_tree(ar, sub, next, order, class, cutoff, switchover, choices, out, Ghost(pos));
-        if !ok { return false; }
-        proof { grows_trans(ar0, ar1, ar2); grows_trans(ar0, ar2, *ar); }
-        rewind(ar, tip, Ghost(ar0));
         proof {
             // A board with letter l here is wanted from the forced tree exactly when it's wanted from this one.
-            assert forall|b: Seq<nat>| b.len() == n && b[cell as int] == l as nat implies
-                (#[trigger] tree_wants(b, u, ch1, pos, (d + 1) as nat, class@, cutoff as nat) == tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat)) && score(u, b) == score(t, b) by {
+            assert forall|b: Seq<nat>| #[trigger] compatible(b, ch1, pos, (d + 1) as nat) && in_class(b, class@) implies compatible(b, ch0, pos, d as nat) && b[cell as int] == l && score(u, b) == score(t, b) by {
+                assert(b[cell as int] == ch1[cell as int]);
+                assert forall|c: int| 0 <= c < n && pos[c] < d implies #[trigger] b[c] == ch0[c] by { assert(b[c] == ch1[c]); }
                 force_preserves_score(t, cell as int, l as nat, b, n);
-                if compatible(b, ch0, pos, d as nat) { assert forall|c: int| 0 <= c < n && pos[c] < d + 1 implies #[trigger] b[c] == ch1[c] by { if pos[c] == d { assert(order@[pos[c] as int] == c); } } }
-                if compatible(b, ch1, pos, (d + 1) as nat) { assert forall|c: int| 0 <= c < n && pos[c] < d implies #[trigger] b[c] == ch0[c] by { assert(b[c] == ch1[c]); } }
             }
-            assert forall|i: int| out0.len() <= i < out@.len() implies ({
-                let b = bv((#[trigger] out@[i]).board@);
-                tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) && out@[i].bound == score(t, b)
-            }) by {
-                if i < out1.len() { assert(out@[i] == out1[i]); } else {
-                    let b = bv(out@[i].board@);
-                    assert(tree_wants(b, u, ch1, pos, (d + 1) as nat, class@, cutoff as nat));
-                    assert(b[cell as int] == ch1[cell as int]);
+            assert forall|b: Seq<nat>| #[trigger] compatible(b, ch0, pos, d as nat) && in_class(b, class@) && b[cell as int] == l implies compatible(b, ch1, pos, (d + 1) as nat) by {
+                assert forall|c: int| 0 <= c < n && pos[c] < d + 1 implies #[trigger] b[c] == ch1[c] by { if pos[c] == d { assert(order@[pos[c] as int] == c); } }
+            }
+            assert(floor_ok(low, u, ch1, pos, (d + 1) as nat, class@));
+        }
+        // Once the first two cells have letters, drop the paths that don't matter any more.
+        let mut sub = sub;
+        let mut rest = idx;
+        if next == 2 {
+            if let Some(ix) = idx {
+                let (c0, c1) = (order[0], order[1]);
+                let (l0, l1) = (choices[c0], choices[c1]);
+                proof { assert(pos[c0 as int] == 0 && pos[c1 as int] == 1); }
+                match drop_beaten(ar, sub, ix, mark, l0, l1, Ghost(pos)) { None => { return false; } Some(less) => { sub = less; } }
+                proof {
+                    let kept = ix.kept@;
+                    assert forall|b: Seq<nat>| in_class(b, class@) && #[trigger] compatible(b, ch1, pos, 2) implies low(b) <= score(ar.sum(sub), b) <= score(u, b) by {
+                        assert(b[c0 as int] == ch1[c0 as int] && b[c1 as int] == ch1[c1 as int]);
+                        assert(compatible(b, ch0, pos, d as nat));
+                        assert(covers(kept, ix.codes@, low(b), b));
+                    }
                 }
             }
-            assert forall|b: Seq<nat>| tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) && b[cell as int] < l + 1 implies #[trigger] listed(out@, out0.len() as int, b) by {
+            rest = None;
+        }
+        let ghost (u2, ar3) = (ar.sum(sub), *ar);
+        let ok = attack_tree(ar, sub, next, order, class, cutoff, switchover, rest, mark, choices, out, Ghost(pos), Ghost(low));
+        if !ok { return false; }
+        proof { grows_trans(ar0, ar1, ar2); grows_trans(ar0, ar2, ar3); grows_trans(ar0, ar3, *ar); }
+        rewind(ar, tip, Ghost(ar0));
+        proof {
+            assert forall|i: int| out0.len() <= i < out@.len() implies ({
+                let b = bv((#[trigger] out@[i]).board@);
+                in_class(b, class@) && compatible(b, ch0, pos, d as nat) && cutoff <= out@[i].bound && low(b) <= out@[i].bound <= score(t, b)
+            }) by {
+                if i < out1.len() { assert(out@[i] == out1[i]); } else { let b = bv(out@[i].board@); assert(compatible(b, ch1, pos, (d + 1) as nat)); assert(score(u2, b) <= score(u, b)); }
+            }
+            assert forall|b: Seq<nat>| floor_wants(b, low, ch0, pos, d as nat, class@, cutoff as nat) && b[cell as int] < l + 1 implies #[trigger] listed(out@, out0.len() as int, b) by {
                 if b[cell as int] == l {
-                    assert(tree_wants(b, u, ch1, pos, (d + 1) as nat, class@, cutoff as nat));
+                    assert(floor_wants(b, low, ch1, pos, (d + 1) as nat, class@, cutoff as nat));
                     assert(listed(out@, out1.len() as int, b));
                 } else {
                     assert(listed(out1, out0.len() as int, b));
@@ -500,29 +549,32 @@ fn attack_tree(ar: &mut Arena, tree: u32, d: usize, order: &Vec<usize>, class: &
     true
 }
 
-// The theorem. Breaking an orderly tree with correct cached bounds returns exactly the boards
-// in the class that score at least cutoff on it, each with its score, whatever the switchover.
-pub fn break_tree(ar: &mut Arena, tree: u32, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, switchover: u32, Ghost(pos): Ghost<Seq<nat>>) -> (r: Option<Vec<Found>>)
+// The theorem. Breaking an orderly tree with correct cached bounds returns every board in the
+// class whose floor is at least the cutoff, and only boards that score that much on the tree,
+// whatever the switchover. If the floor is the score, then it's exactly those boards, each
+// with its score.
+pub fn break_tree(ar: &mut Arena, tree: u32, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, switchover: u32, idx: Option<&Index>, Ghost(pos): Ghost<Seq<nat>>, Ghost(low): Ghost<Floor>) -> (r: Option<Vec<Found>>)
     requires old(ar).ok(), old(ar).cells@ == order@.len(), old(ar).has_sum(tree), is_order(order@, pos), orderly(old(ar).sum(tree), pos, 0),
         class@.len() == order@.len(), forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
+        forall|b: Seq<nat>| #[trigger] in_class(b, class@) ==> low(b) <= score(old(ar).sum(tree), b),
+        idx is Some ==> order@.len() >= 2 && idx->0.ok(pos, order@.len()) && idx->0.c0 == order@[0] && idx->0.c1 == order@[1]
+            && forall|b: Seq<nat>| #[trigger] in_class(b, class@) ==> score(old(ar).sum(tree), b) == tot(idx->0.kept@, worth(b, 0, idx->0.codes@)) && covers(idx->0.kept@, idx->0.codes@, low(b), b),
     ensures r is Some ==> ({
         let out = r->0;
-        &&& forall|b: Seq<nat>| in_class(b, class@) && score(old(ar).sum(tree), b) >= cutoff ==> #[trigger] listed(out@, 0, b)
+        &&& forall|b: Seq<nat>| in_class(b, class@) && low(b) >= cutoff ==> #[trigger] listed(out@, 0, b)
         &&& forall|i: int| 0 <= i < out@.len() ==> ({
             let b = bv((#[trigger] out@[i]).board@);
-            in_class(b, class@) && out@[i].bound >= cutoff && out@[i].bound == score(old(ar).sum(tree), b)
+            in_class(b, class@) && out@[i].bound >= cutoff && low(b) <= out@[i].bound <= score(old(ar).sum(tree), b)
         })
     }),
 {
     let mut out: Vec<Found> = Vec::new();
     let mut choices = zeros(order.len());
+    let mut mark: Vec<u32> = vec![0; match idx { None => 0, Some(ix) => ix.paths.len() }];
     let ghost ch0 = choices@;
-    let ghost t = ar.sum(tree);
-    if !attack_tree(ar, tree, 0, order, class, cutoff, switchover, &mut choices, &mut out, Ghost(pos)) { return None; }
+    if !attack_tree(ar, tree, 0, order, class, cutoff, switchover, idx, &mut mark, &mut choices, &mut out, Ghost(pos), Ghost(low)) { return None; }
     proof {
-        assert forall|b: Seq<nat>| in_class(b, class@) && score(t, b) >= cutoff implies #[trigger] listed(out@, 0, b) by {
-            assert(tree_wants(b, t, ch0, pos, 0, class@, cutoff as nat));
-        }
+        assert forall|b: Seq<nat>| in_class(b, class@) && low(b) >= cutoff implies #[trigger] listed(out@, 0, b) by { assert(floor_wants(b, low, ch0, pos, 0, class@, cutoff as nat)); }
     }
     Some(out)
 }
