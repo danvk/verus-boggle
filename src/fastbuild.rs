@@ -262,15 +262,6 @@ proof fn step_down(r: Rec, i: nat, codes: Codes, pos: Seq<nat>, d: nat, cells: n
         if b[x.0 as int] == x.1 && on_board(q, b) { assert forall|j: int| 0 <= j < p.len() implies b[(#[trigger] p[j]).0 as int] == p[j].1 by { if j > 0 { assert(p[j] == q[j - 1]); } } }
     }
 }
-proof fn lists_add<T>(ws: Seq<W>, m: Map<nat, T>, kids: Seq<Option<T>>, w: W)
-    requires lists(ws, m, kids), w.y < kids.len(), forall|k: int| 0 <= k < ws.len() ==> (#[trigger] ws[k]).y < w.y, m.contains_key(w.x as nat), kids[w.y as int] is None
-    ensures lists(ws.push(w), m, kids.update(w.y as int, Some(m[w.x as nat])))
-{
-    let (q, u) = (ws.push(w), kids.update(w.y as int, Some(m[w.x as nat])));
-    assert forall|c: int| 0 <= c < u.len() && (#[trigger] u[c]) is Some implies exists|k: int| 0 <= k < q.len() && (#[trigger] q[k]).y == c by {
-        if c == w.y { assert(q[ws.len() as int].y == c); } else { assert(kids[c] is Some); let k = choose|k: int| 0 <= k < ws.len() && (#[trigger] ws[k]).y == c; assert(q[k].y == c); }
-    }
-}
 // Giving a node a child that it didn't have.
 pub open spec fn with_kid(s: Sum, cell: int, c: Choice) -> Sum { Sum { points: s.points, kids: s.kids.update(cell, Some(c)) } }
 proof fn with_kid_facts(s: Sum, cell: int, c: Choice, cells: nat, pos: Seq<nat>, d: nat)
@@ -300,7 +291,7 @@ proof fn no_letters_bound(n: nat) requires n <= 32 ensures cbound_upto(no_letter
 proof fn leaf_score(p: nat, cells: nat, n: nat, b: Seq<nat>) requires n <= cells ensures score_upto(leaf(p, cells), b, n) == 0 decreases n { if n > 0 { leaf_score(p, cells, (n - 1) as nat, b); } }
 
 proof fn one_bit_shift() ensures 0 < 1u64 << 0u64 { assert(0 < 1u64 << 0u64) by (bit_vector); }
-fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b: usize, i: usize, codes: &Vec<(u8, u8)>, Ghost(pos): Ghost<Seq<nat>>, Ghost(d): Ghost<nat>) -> (r: Option<u32>)
+fn build_sum(ar: &mut Arena, scratch: &mut Vec<u32>, recs: &Vec<Rec>, a: usize, b: usize, i: usize, codes: &Vec<(u8, u8)>, Ghost(pos): Ghost<Seq<nat>>, Ghost(d): Ghost<nat>) -> (r: Option<u32>)
     requires old(ar).ok(), a <= b <= recs@.len(), i <= 16, all_fit(recs@.subrange(a as int, b as int), i as nat, codes@, pos, d, old(ar).cells@)
     ensures r is Some ==> final(ar).ok() && grows(*old(ar), *final(ar)) && final(ar).has_sum(r->0) && final(scratch)@ == old(scratch)@ && orderly(final(ar).sum(r->0), pos, d)
         && forall|x: Seq<nat>| #[trigger] score(final(ar).sum(r->0), x) == tot(recs@.subrange(a as int, b as int), worth(x, i as nat, codes@)),
@@ -338,20 +329,19 @@ fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b:
         leaf_facts(points as nat, cells, cells);
         assert(orderly(s, pos, d)) by { reveal(orderly); }
         assert forall|x: Seq<nat>| #[trigger] score(s, x) == points by { reveal(score); leaf_score(points as nat, cells, cells, x); }
-        assert(cells <= 32 && (points <= LEAVES ==> ar.sums@.contains_key(points as nat) && ar.sums@[points as nat] == s)) by { reveal(arena_ok); }
+        assert(cells <= 32 && (points <= LEAVES ==> ar.sums@.contains_key(2 * points as nat) && ar.sums@[2 * points as nat] == s)) by { reveal(arena_ok); if points <= LEAVES { assert(leaf_at(ar.sums@, points as nat, cells)); } }
     }
-    if p == b && points <= LEAVES { return Some(points); }
+    if p == b && points <= LEAVES { return Some(points * 2); }
     let from = scratch.len();
     let mut bnd = points;
     let mut next: u32 = 0;
     let mut mask: u32 = 0;
-    proof { no_bits(); one_bit_shift(); assert(s0.take(from as int) =~= s0); assert(s0.skip(from as int) =~= seq![]); reveal(lists_to); assert(s.kids.len() == cells); }
+    proof { no_bits(); one_bit_shift(); rank_all(0); assert(s0.take(from as int) =~= s0); assert(s0.skip(from as int) =~= seq![]); reveal(lists_to); assert(s.kids.len() == cells); }
     while p < b
         invariant a <= p <= b <= recs@.len(), rs == recs@, cs == codes@, i <= 16, m == i, ar.ok(), grows(ar0, *ar), ar.cells@ == cells, cells <= 32, ar0 == *old(ar), all_fit(rs.subrange(a as int, b as int), m, cs, pos, d, cells),
             wf(s, cells), s.kids.len() == cells, s.points == points, bnd == bound(s), bnd <= LIMIT, orderly(s, pos, d), forall|x: Seq<nat>| #[trigger] score(s, x) == tot(rs.subrange(a as int, p as int), worth(x, m, cs)),
-            from <= scratch@.len(), scratch@.take(from as int) == s0, lists(scratch@.skip(from as int), ar.choices@, s.kids),
-            forall|k: int| 0 <= k < scratch@.skip(from as int).len() ==> (#[trigger] scratch@.skip(from as int)[k]).y < next, forall|c: int| next <= c < cells ==> #[trigger] s.kids[c] is None,
-            has(mask, s.kids), ones(mask) == scratch@.len() - from, (mask as u64) < (1u64 << (next as u64)),
+            from <= scratch@.len(), scratch@.take(from as int) == s0, lists(scratch@.skip(from as int), ar.choices@, s.kids, mask), forall|c: int| next <= c < cells ==> #[trigger] s.kids[c] is None,
+            has(mask, s.kids), (mask as u64) < (1u64 << (next as u64)),
         decreases b - p
     {
         let t = byte(recs[p].key, i);
@@ -374,10 +364,10 @@ fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b:
         let c = build_choice(ar, scratch, recs, p, e, i, cell, codes, Ghost(pos), Ghost(d))?;
         let ghost cc = ar.choice(c);
         proof { choice_facts(*ar, c); with_kid_facts(s, cell as int, cc, cells, pos, d); grows_trans(ar0, ar1, *ar); }
-        let cb = ar.v[c as usize].x;
+        let cb = ar.v[c as usize];
         if cb > LIMIT - bnd { return None; }
         bnd += cb;
-        let w = W { x: c, y: cell as u32 };
+        let w = c;
         scratch.push(w);
         let ghost m0 = mask;
         proof { bit_on(mask, next, cell as u32); }
@@ -386,11 +376,11 @@ fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b:
         proof {
             let ghost before = s;
             scratch_push(s0, s1, w, from as int);
-            lists_grow(s1.skip(from as int), ar1.choices@, ar.choices@, s.kids, s.kids.len());
+            lists_grow(s1.skip(from as int), ar1.choices@, ar.choices@, s.kids, m0, 32);
             assert(before.kids[cell as int] is None);
-            lists_add(s1.skip(from as int), ar.choices@, s.kids, w);
+            assert forall|i: nat| i >= cell implies !#[trigger] bit(m0, i) by { assert(bit(m0, i) == (i < s.kids.len() && s.kids[i as int] is Some)); }
+            lists_add(s1.skip(from as int), ar.choices@, s.kids, m0, mask, cell as nat, w);
             s = with_kid(s, cell as int, cc);
-            assert forall|c: nat| #[trigger] bit(mask, c) == (c < s.kids.len() && s.kids[c as int] is Some) by { assert(bit(m0, c) == (c < before.kids.len() && before.kids[c as int] is Some)); }
             assert forall|x: Seq<nat>| #[trigger] score(s, x) == tot(rs.subrange(a as int, e as int), worth(x, m, cs)) by {
                 tot_split(rs, a as int, p as int, e as int, worth(x, m, cs));
                 assert(score(before, x) == tot(rs.subrange(a as int, p as int), worth(x, m, cs)));
@@ -404,7 +394,7 @@ fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b:
     proof { grows_trans(ar0, ar2, *ar); }
     Some(r)
 }
-fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b: usize, i: usize, cell: u8, codes: &Vec<(u8, u8)>, Ghost(pos): Ghost<Seq<nat>>, Ghost(d): Ghost<nat>) -> (r: Option<u32>)
+fn build_choice(ar: &mut Arena, scratch: &mut Vec<u32>, recs: &Vec<Rec>, a: usize, b: usize, i: usize, cell: u8, codes: &Vec<(u8, u8)>, Ghost(pos): Ghost<Seq<nat>>, Ghost(d): Ghost<nat>) -> (r: Option<u32>)
     requires old(ar).ok(), a <= b <= recs@.len(), i < 16, all_fit(recs@.subrange(a as int, b as int), i as nat, codes@, pos, d, old(ar).cells@),
         forall|q: int| 0 <= q < b - a ==> starts(#[trigger] recs@.subrange(a as int, b as int)[q], i as nat, codes@, cell as nat),
     ensures r is Some ==> final(ar).ok() && grows(*old(ar), *final(ar)) && final(ar).has_choice(r->0) && final(scratch)@ == old(scratch)@ && corderly(final(ar).choice(r->0), pos, pos[cell as int])
@@ -421,7 +411,7 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
     let mut next: u32 = 0;
     let mut mask: u32 = 0;
     proof {
-        no_bits(); one_bit_shift();
+        no_bits(); one_bit_shift(); rank_all(0);
         reveal(grows); reveal(lists_to);
         assert(s0.take(from as int) =~= s0); assert(s0.skip(from as int) =~= seq![]); assert(rs.subrange(a as int, a as int) =~= seq![]);
         no_letters_facts(cells, pos, pos[cell as int]);
@@ -430,9 +420,8 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
         invariant a <= p <= b <= recs@.len(), rs == recs@, cs == codes@, i < 16, m == i, ar.ok(), grows(ar0, *ar), ar.cells@ == cells, ar0 == *old(ar), whole == rs.subrange(a as int, b as int), all_fit(whole, m, cs, pos, d, cells),
             forall|q: int| 0 <= q < b - a ==> starts(#[trigger] whole[q], m, cs, cell as nat),
             cwf(s, cells), s.kids.len() == 32, bnd == cbound(s), bnd <= LIMIT, corderly(s, pos, pos[cell as int]), forall|x: Seq<nat>| #[trigger] cscore(s, cell as nat, x) == tot(rs.subrange(a as int, p as int), worth(x, m, cs)),
-            from <= scratch@.len(), scratch@.take(from as int) == s0, lists(scratch@.skip(from as int), ar.sums@, s.kids),
-            forall|k: int| 0 <= k < scratch@.skip(from as int).len() ==> (#[trigger] scratch@.skip(from as int)[k]).y < next, forall|c: int| next <= c < 32 ==> #[trigger] s.kids[c] is None,
-            has(mask, s.kids), ones(mask) == scratch@.len() - from, (mask as u64) < (1u64 << (next as u64)),
+            from <= scratch@.len(), scratch@.take(from as int) == s0, lists(scratch@.skip(from as int), ar.sums@, s.kids, mask), forall|c: int| next <= c < 32 ==> #[trigger] s.kids[c] is None,
+            has(mask, s.kids), (mask as u64) < (1u64 << (next as u64)),
         decreases b - p
     {
         let t = byte(recs[p].key, i);
@@ -453,9 +442,9 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
         let k = build_sum(ar, scratch, recs, p, e, i + 1, codes, Ghost(pos), Ghost((pc + 1) as nat))?;
         let ghost kk = ar.sum(k);
         proof { sum_facts(*ar, k); with_letter_facts(s, l as int, kk, cells, pos, pc); grows_trans(ar0, ar1, *ar); }
-        let kb = ar.v[k as usize].x;
+        let kb = ar.v[k as usize];
         if kb > bnd { bnd = kb; }
-        let w = W { x: k, y: l as u32 };
+        let w = k;
         scratch.push(w);
         let ghost m0 = mask;
         proof { bit_on(mask, next, l as u32); }
@@ -464,10 +453,10 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
         proof {
             let ghost before = s;
             scratch_push(s0, s1, w, from as int);
-            lists_grow(s1.skip(from as int), ar1.sums@, ar.sums@, s.kids, s.kids.len());
-            lists_add(s1.skip(from as int), ar.sums@, s.kids, w);
+            lists_grow(s1.skip(from as int), ar1.sums@, ar.sums@, s.kids, m0, 32);
+            assert forall|i: nat| i >= l implies !#[trigger] bit(m0, i) by { assert(bit(m0, i) == (i < s.kids.len() && s.kids[i as int] is Some)); }
+            lists_add(s1.skip(from as int), ar.sums@, s.kids, m0, mask, l as nat, w);
             s = with_letter(s, l as int, kk);
-            assert forall|c: nat| #[trigger] bit(mask, c) == (c < s.kids.len() && s.kids[c as int] is Some) by { assert(bit(m0, c) == (c < before.kids.len() && before.kids[c as int] is Some)); }
             assert forall|x: Seq<nat>| #[trigger] cscore(s, cell as nat, x) == tot(rs.subrange(a as int, e as int), worth(x, m, cs)) by {
                 tot_split(rs, a as int, p as int, e as int, worth(x, m, cs));
                 assert(cscore(before, cell as nat, x) == tot(rs.subrange(a as int, p as int), worth(x, m, cs)));
@@ -928,7 +917,7 @@ pub fn build_arena(t: &TrieN, words: usize, nbrs: &Vec<Vec<usize>>, cls: &Vec<Ve
         assert forall|q: int| 0 <= q < kept.len() implies fits(path_from((#[trigger] kept[q]).key, 0, codes), bv(pos@), 0, cls@.len()) by { assert(rec_ok(kept[q], dict, codes, pos@)); }
     }
     let mut ar = new_arena(cls.len());
-    let mut scratch: Vec<W> = Vec::new();
+    let mut scratch: Vec<u32> = Vec::new();
     let root = build_sum(&mut ar, &mut scratch, &recs, 0, recs.len(), 0, &cx.codes, Ghost(bv(pos@)), Ghost(0))?;
     proof {
         let g = nv(nbrs@);

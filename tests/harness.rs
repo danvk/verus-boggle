@@ -43,17 +43,16 @@ fn dump(s: &SumN, out: &mut String) {
 }
 // The same, for a node in an arena.
 fn dump_arena(ar: &Arena, s: u32, out: &mut String) {
-    let kids = |i: u32, mask: u32| {
-        let k = &ar.v[i as usize + 1..][..mask.count_ones() as usize];
-        assert!(k.iter().map(|w| 1 << w.y).sum::<u32>() == mask);
-        k
+    let node = |i: u32| {
+        let i = i as usize;
+        (ar.v[i], ar.v[i + 1], i + 2)
     };
-    let h = ar.v[s as usize];
-    out.push_str(&format!("{} {} {}\n", h.y >> 16, h.x, h.y & 0xffff));
-    for c in kids(s, h.y & 0xffff) {
-        let h = ar.v[c.x as usize];
-        out.push_str(&format!("{} {}\n", h.x, h.y));
-        for s in kids(c.x, h.y) { dump_arena(ar, s.x, out); }
+    let (bound, y, kids) = node(s);
+    out.push_str(&format!("{} {} {}\n", y >> 16, bound, y & 0xffff));
+    for &c in &ar.v[kids..][..(y & 0xffff).count_ones() as usize] {
+        let (bound, letters, kids) = node(c);
+        out.push_str(&format!("{bound} {letters}\n"));
+        for &s in &ar.v[kids..][..letters.count_ones() as usize] { dump_arena(ar, s, out); }
     }
 }
 fn check(what: &str, got: &str, file: &str) {
