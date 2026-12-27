@@ -12,7 +12,7 @@ of the algorithms:
   one path at a time.
 
 Then there's a second version with the same theorems, laid out like the C++. It's about
-eight times faster, and it's the one that `find_boards` uses:
+ten times faster, and it's the one that `find_boards` uses:
 
 - [`src/arena.rs`](src/arena.rs): trees stored in one array, and merging and forcing them.
 - [`src/breaker.rs`](src/breaker.rs): searching one of those trees.
@@ -103,14 +103,16 @@ About executable Rust:
   updates bounds incrementally.
 - **`break_class_fast`**: the same theorem as `break_class`, for the faster version. It
   gives up, returning `None`, on classes with more than 16 cells or 255 (cell, letter)
-  pairs, if a bound goes over 2^26 - 1 or if an arena reaches 32 GB.
+  pairs or a cell with more than 8 neighbors, if a bound goes over 2^32 - 1 or a node's
+  points over 2^16 - 1, or if an arena reaches 32 GB.
 - **`pack`**: the 64-bit SumNode header holds its three fields without losing
   anything, if they're in range.
 
 ## What isn't
 
 - **The C++ solver.** The fast version uses the same algorithms and nearly the same layout,
-  with an arena of 8-byte words and a sorted list of packed paths, but it's separate code.
+  with bitmasks in 8-byte headers and a sorted list of packed paths, but it's separate code.
+  Its links to children take 8 bytes, where the C++'s take 4.
   Only tests connect the two.
 - **The DedupIndex.** The C++ breaker can also drop dominated word paths after forcing
   two cells. That isn't modeled here.
@@ -127,7 +129,7 @@ About executable Rust:
   each class. `search_class` is proved for any order.
 - **Uniqueness.** `break_tree` isn't proved to list each board only once.
 - **The published 4x4 results.** Those came from the C++. The theorem is about this code,
-  which hasn't been run on all of 4x4. It takes about 1.4 times as long as the C++ on the
+  which hasn't been run on all of 4x4. It takes about 1.1 times as long as the C++ on the
   same trees, with neither using the DedupIndex.
 
 ## Running it
@@ -138,7 +140,7 @@ the [Verus releases], then:
 ```bash
 export VERUS=/path/to/verus
 ./verify.sh            # check the proofs (20 seconds)
-tests/mutants.py       # break the code 102 ways; Verus must reject each one (8 minutes)
+tests/mutants.py       # break the code 118 ways; Verus must reject each one (8 minutes)
 tests/compare.sh       # compare with the C++ and with brute force (1 minute)
 ```
 

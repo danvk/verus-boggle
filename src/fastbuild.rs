@@ -299,6 +299,7 @@ pub open spec fn no_letters() -> Choice { Choice { kids: Seq::new(32, |i: int| N
 proof fn no_letters_bound(n: nat) requires n <= 32 ensures cbound_upto(no_letters(), n) == 0 decreases n { if n > 0 { no_letters_bound((n - 1) as nat); } }
 proof fn leaf_score(p: nat, cells: nat, n: nat, b: Seq<nat>) requires n <= cells ensures score_upto(leaf(p, cells), b, n) == 0 decreases n { if n > 0 { leaf_score(p, cells, (n - 1) as nat, b); } }
 
+proof fn one_bit_shift() ensures 0 < 1u64 << 0u64 { assert(0 < 1u64 << 0u64) by (bit_vector); }
 fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b: usize, i: usize, codes: &Vec<(u8, u8)>, Ghost(pos): Ghost<Seq<nat>>, Ghost(d): Ghost<nat>) -> (r: Option<u32>)
     requires old(ar).ok(), a <= b <= recs@.len(), i <= 16, all_fit(recs@.subrange(a as int, b as int), i as nat, codes@, pos, d, old(ar).cells@)
     ensures r is Some ==> final(ar).ok() && grows(*old(ar), *final(ar)) && final(ar).has_sum(r->0) && final(scratch)@ == old(scratch)@ && orderly(final(ar).sum(r->0), pos, d)
@@ -343,12 +344,14 @@ fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b:
     let from = scratch.len();
     let mut bnd = points;
     let mut next: u32 = 0;
-    proof { assert(s0.take(from as int) =~= s0); assert(s0.skip(from as int) =~= seq![]); reveal(lists_to); assert(s.kids.len() == cells); }
+    let mut mask: u32 = 0;
+    proof { no_bits(); one_bit_shift(); assert(s0.take(from as int) =~= s0); assert(s0.skip(from as int) =~= seq![]); reveal(lists_to); assert(s.kids.len() == cells); }
     while p < b
         invariant a <= p <= b <= recs@.len(), rs == recs@, cs == codes@, i <= 16, m == i, ar.ok(), grows(ar0, *ar), ar.cells@ == cells, cells <= 32, ar0 == *old(ar), all_fit(rs.subrange(a as int, b as int), m, cs, pos, d, cells),
             wf(s, cells), s.kids.len() == cells, s.points == points, bnd == bound(s), bnd <= LIMIT, orderly(s, pos, d), forall|x: Seq<nat>| #[trigger] score(s, x) == tot(rs.subrange(a as int, p as int), worth(x, m, cs)),
             from <= scratch@.len(), scratch@.take(from as int) == s0, lists(scratch@.skip(from as int), ar.choices@, s.kids),
             forall|k: int| 0 <= k < scratch@.skip(from as int).len() ==> (#[trigger] scratch@.skip(from as int)[k]).y < next, forall|c: int| next <= c < cells ==> #[trigger] s.kids[c] is None,
+            has(mask, s.kids), ones(mask) == scratch@.len() - from, (mask as u64) < (1u64 << (next as u64)),
         decreases b - p
     {
         let t = byte(recs[p].key, i);
@@ -376,6 +379,9 @@ fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b:
         bnd += cb;
         let w = W { x: c, y: cell as u32 };
         scratch.push(w);
+        let ghost m0 = mask;
+        proof { bit_on(mask, next, cell as u32); }
+        mask = mask | (1u32 << (cell as u32));
         next = cell as u32 + 1;
         proof {
             let ghost before = s;
@@ -384,6 +390,7 @@ fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b:
             assert(before.kids[cell as int] is None);
             lists_add(s1.skip(from as int), ar.choices@, s.kids, w);
             s = with_kid(s, cell as int, cc);
+            assert forall|c: nat| #[trigger] bit(mask, c) == (c < s.kids.len() && s.kids[c as int] is Some) by { assert(bit(m0, c) == (c < before.kids.len() && before.kids[c as int] is Some)); }
             assert forall|x: Seq<nat>| #[trigger] score(s, x) == tot(rs.subrange(a as int, e as int), worth(x, m, cs)) by {
                 tot_split(rs, a as int, p as int, e as int, worth(x, m, cs));
                 assert(score(before, x) == tot(rs.subrange(a as int, p as int), worth(x, m, cs)));
@@ -393,7 +400,7 @@ fn build_sum(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize, b:
         p = e;
     }
     let ghost ar2 = *ar;
-    let r = add_sum(ar, scratch, from, points, bnd, Ghost(s))?;
+    let r = add_sum(ar, scratch, from, points, mask, bnd, Ghost(s))?;
     proof { grows_trans(ar0, ar2, *ar); }
     Some(r)
 }
@@ -412,7 +419,9 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
     let mut p = a;
     let mut bnd: u32 = 0;
     let mut next: u32 = 0;
+    let mut mask: u32 = 0;
     proof {
+        no_bits(); one_bit_shift();
         reveal(grows); reveal(lists_to);
         assert(s0.take(from as int) =~= s0); assert(s0.skip(from as int) =~= seq![]); assert(rs.subrange(a as int, a as int) =~= seq![]);
         no_letters_facts(cells, pos, pos[cell as int]);
@@ -423,6 +432,7 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
             cwf(s, cells), s.kids.len() == 32, bnd == cbound(s), bnd <= LIMIT, corderly(s, pos, pos[cell as int]), forall|x: Seq<nat>| #[trigger] cscore(s, cell as nat, x) == tot(rs.subrange(a as int, p as int), worth(x, m, cs)),
             from <= scratch@.len(), scratch@.take(from as int) == s0, lists(scratch@.skip(from as int), ar.sums@, s.kids),
             forall|k: int| 0 <= k < scratch@.skip(from as int).len() ==> (#[trigger] scratch@.skip(from as int)[k]).y < next, forall|c: int| next <= c < 32 ==> #[trigger] s.kids[c] is None,
+            has(mask, s.kids), ones(mask) == scratch@.len() - from, (mask as u64) < (1u64 << (next as u64)),
         decreases b - p
     {
         let t = byte(recs[p].key, i);
@@ -447,6 +457,9 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
         if kb > bnd { bnd = kb; }
         let w = W { x: k, y: l as u32 };
         scratch.push(w);
+        let ghost m0 = mask;
+        proof { bit_on(mask, next, l as u32); }
+        mask = mask | (1u32 << (l as u32));
         next = l as u32 + 1;
         proof {
             let ghost before = s;
@@ -454,6 +467,7 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
             lists_grow(s1.skip(from as int), ar1.sums@, ar.sums@, s.kids, s.kids.len());
             lists_add(s1.skip(from as int), ar.sums@, s.kids, w);
             s = with_letter(s, l as int, kk);
+            assert forall|c: nat| #[trigger] bit(mask, c) == (c < s.kids.len() && s.kids[c as int] is Some) by { assert(bit(m0, c) == (c < before.kids.len() && before.kids[c as int] is Some)); }
             assert forall|x: Seq<nat>| #[trigger] cscore(s, cell as nat, x) == tot(rs.subrange(a as int, e as int), worth(x, m, cs)) by {
                 tot_split(rs, a as int, p as int, e as int, worth(x, m, cs));
                 assert(cscore(before, cell as nat, x) == tot(rs.subrange(a as int, p as int), worth(x, m, cs)));
@@ -464,7 +478,7 @@ fn build_choice(ar: &mut Arena, scratch: &mut Vec<W>, recs: &Vec<Rec>, a: usize,
         p = e;
     }
     let ghost ar2 = *ar;
-    let r = add_choice(ar, scratch, from, bnd, Ghost(s))?;
+    let r = add_choice(ar, scratch, from, mask, bnd, Ghost(s))?;
     proof { grows_trans(ar0, ar2, *ar); }
     Some(r)
 }
@@ -476,11 +490,21 @@ proof fn no_letters_facts(cells: nat, pos: Seq<nat>, p: nat)
 // Finding the paths. The proof is the same as for build.rs's find_paths. What's different is
 // that `at` has the path so far in split order, so nothing needs to be sorted or allocated to
 // record a word: at[o] is the code for the oth cell in the order, or 0 if it's not used.
-pub struct Class<'a> { pub nbrs: &'a Vec<Vec<usize>>, pub cls: &'a Vec<Vec<usize>>, pub pos: &'a Vec<usize>, pub base: Vec<usize>, pub codes: Vec<(u8, u8)> }
+pub struct Class<'a> { pub nbrs: &'a Vec<Vec<usize>>, pub cls: &'a Vec<Vec<usize>>, pub pos: &'a Vec<usize>, pub base: Vec<usize>, pub codes: Vec<(u8, u8)>, pub spots: Vec<Spot> }
+// All that the search needs to know about a cell, in one place: its place in the split order, its
+// base, its neighbors and its letters.
+pub struct Spot { pub pos: u8, pub base: u8, pub nears: u8, pub lets: u8, pub near: [u8; 8], pub letter: [u8; 32] }
+pub open spec fn spot_ok(s: Spot, near: Seq<usize>, cls: Seq<usize>, pos: usize, base: usize) -> bool {
+    s.pos == pos && s.base == base && s.nears == near.len() <= 8 && s.lets == cls.len() <= 32
+        && (forall|k: int| 0 <= k < near.len() ==> #[trigger] s.near@[k] == near[k]) && forall|j: int| 0 <= j < cls.len() ==> #[trigger] s.letter@[j] == cls[j]
+}
+// used has a bit for each cell on the path.
+pub open spec fn used_ok(used: u32, p: Path) -> bool { forall|c: nat| #[trigger] bit(used, c) == cells_of(p).contains(c) }
 
 impl<'a> Class<'a> {
     pub open spec fn ok(self) -> bool {
-        &&& class_ok(self.nbrs@, self.cls@, self.pos@) && self.cls@.len() <= 16 && self.base@.len() == self.cls@.len() && self.codes@.len() <= 255
+        &&& class_ok(self.nbrs@, self.cls@, self.pos@) && self.cls@.len() <= 16 && self.base@.len() == self.cls@.len() && self.codes@.len() <= 255 && self.spots@.len() == self.cls@.len()
+        &&& forall|c: int| 0 <= c < self.cls@.len() ==> spot_ok(#[trigger] self.spots@[c], self.nbrs@[c]@, self.cls@[c]@, self.pos@[c], self.base@[c])
         &&& forall|c: int| 0 <= c < self.pos@.len() ==> #[trigger] self.pos@[c] < self.pos@.len()
         &&& forall|c: int, l: int| 0 <= c < self.cls@.len() && 0 <= l < self.cls@[c]@.len() ==> #[trigger] numbered(self.base@, self.codes@, c, l)
     }
@@ -605,8 +629,8 @@ proof fn at_push(at: Seq<u8>, p: Path, codes: Codes, pos: Seq<usize>, x: (nat, n
     }
 }
 // sum_step: record the word here, then move to each neighbor.
-fn sum_step(cx: &Class, idx: usize, t: &TrieN, at: &mut [u8; 16], recs: &mut Vec<Rec>, Ghost(p): Ghost<Path>, Ghost(dict): Ghost<Dict>)
-    requires cx.ok(), dict.len() <= u32::MAX, partial(p, cx.cls@), p.len() > 0, p.last().0 == idx, p.len() <= cx.cls@.len(), at_ok(old(at)@, p, cx.codes@, cx.pos@),
+fn sum_step(cx: &Class, idx: usize, t: &TrieN, used: u32, at: &mut [u8; 16], recs: &mut Vec<Rec>, Ghost(p): Ghost<Path>, Ghost(dict): Ghost<Dict>)
+    requires cx.ok(), dict.len() <= u32::MAX, partial(p, cx.cls@), p.len() > 0, p.last().0 == idx, p.len() <= cx.cls@.len(), at_ok(old(at)@, p, cx.codes@, cx.pos@), used_ok(used, p),
         trie_ok(*t, dict, word_of(p, cx.cls@)), recs_ok(old(recs)@, dict, cx.codes@, cx.pos@)
     ensures final(at)@ == old(at)@, recs_ok(final(recs)@, dict, cx.codes@, cx.pos@),
         forall|v: spec_fn(Word) -> nat, b: Seq<nat>| cares(v, dict, b, cx.cls@) ==> #[trigger] tot(final(recs)@, mark(v, dict, cx.codes@, b)) == tot(old(recs)@, mark(v, dict, cx.codes@, b))
@@ -619,27 +643,29 @@ fn sum_step(cx: &Class, idx: usize, t: &TrieN, at: &mut [u8; 16], recs: &mut Vec
     record(cx, t, at, recs, Ghost(p), Ghost(dict));
     assert(p[p.len() - 1].0 == idx && idx < cls.len());
     assert(cs.last() == idx);
-    let near = &cx.nbrs[idx];
+    let spot = &cx.spots[idx];
+    let ghost near = cx.nbrs@[idx as int];
+    let n = spot.nears as usize;
     let mut k = 0;
-    while k < near.len()
-        invariant cx.ok(), dict.len() <= u32::MAX, cls == cx.cls@, codes == cx.codes@, k <= near@.len(), *near == cx.nbrs@[idx as int], idx < cx.nbrs@.len(), at@ == at0, at0 == old(at)@, at_ok(at0, p, codes, cx.pos@), cs == cells_of(p), cs.last() == idx,
+    while k < n
+        invariant cx.ok(), dict.len() <= u32::MAX, cls == cx.cls@, codes == cx.codes@, k <= n == near@.len(), near == cx.nbrs@[idx as int], idx < cx.nbrs@.len(), spot_ok(*spot, near@, cls[idx as int]@, cx.pos@[idx as int], cx.base@[idx as int]), used_ok(used, p), at@ == at0, at0 == old(at)@, at_ok(at0, p, codes, cx.pos@), cs == cells_of(p), cs.last() == idx,
             partial(p, cls), 0 < p.len() <= cls.len(), trie_ok(*t, dict, word_of(p, cls)), recs_ok(recs@, dict, codes, cx.pos@), g == nv(cx.nbrs@),
             forall|v: spec_fn(Word) -> nat, b: Seq<nat>| cares(v, dict, b, cls) ==> #[trigger] tot(recs@, mark(v, dict, codes, b)) == tot(r0, mark(v, dict, codes, b))
                 + gain(on_board(p, b), v(spell(cs, letters(cls, b))) + multi_nbrs(g, v, letters(cls, b), cs, k as nat)),
         decreases near@.len() - k
     {
-        let c = near[k];
+        let c = spot.near[k] as usize;
+        assert(c == near@[k as int]);
         let ghost r1 = recs@;
         assert(cx.nbrs@[idx as int]@[k as int] < cx.nbrs@.len());
         assert(g[idx as int][k as int] == c);
-        assert(cx.pos@[c as int] < cx.pos@.len());
-        proof { used_cell(at@, p, codes, cx.pos@, c as nat); }
-        if at[cx.pos[c]] == 0 {
+        proof { assert(bit(used, c as nat) == cs.contains(c as nat)); no_or_one(used, c as u32); }
+        if (used >> (c as u32)) & 1 == 0 {
             proof {
                 assert forall|i: int| 0 <= i < cs.len() implies #[trigger] cs[i] < g.len() by { assert(p[i].0 < cls.len()); }
                 fresh_cell(g, cs, c as nat);
             }
-            choice_step(cx, c, t, at, recs, Ghost(p), Ghost(dict));
+            choice_step(cx, c, t, used, at, recs, Ghost(p), Ghost(dict));
         }
         proof {
             assert forall|v: spec_fn(Word) -> nat, b: Seq<nat>| cares(v, dict, b, cls) implies #[trigger] tot(recs@, mark(v, dict, codes, b)) == tot(r0, mark(v, dict, codes, b))
@@ -655,8 +681,8 @@ fn sum_step(cx: &Class, idx: usize, t: &TrieN, at: &mut [u8; 16], recs: &mut Vec
     }
 }
 // choice_step: try each of the cell's letters. On any one board, only that board's letter counts.
-fn choice_step(cx: &Class, idx: usize, t: &TrieN, at: &mut [u8; 16], recs: &mut Vec<Rec>, Ghost(p): Ghost<Path>, Ghost(dict): Ghost<Dict>)
-    requires cx.ok(), dict.len() <= u32::MAX, partial(p, cx.cls@), idx < cx.cls@.len(), !cells_of(p).contains(idx as nat), p.len() < cx.cls@.len(), at_ok(old(at)@, p, cx.codes@, cx.pos@),
+fn choice_step(cx: &Class, idx: usize, t: &TrieN, used: u32, at: &mut [u8; 16], recs: &mut Vec<Rec>, Ghost(p): Ghost<Path>, Ghost(dict): Ghost<Dict>)
+    requires cx.ok(), dict.len() <= u32::MAX, partial(p, cx.cls@), idx < cx.cls@.len(), !cells_of(p).contains(idx as nat), p.len() < cx.cls@.len(), at_ok(old(at)@, p, cx.codes@, cx.pos@), used_ok(used, p),
         trie_ok(*t, dict, word_of(p, cx.cls@)), recs_ok(old(recs)@, dict, cx.codes@, cx.pos@)
     ensures final(at)@ == old(at)@, recs_ok(final(recs)@, dict, cx.codes@, cx.pos@),
         forall|v: spec_fn(Word) -> nat, b: Seq<nat>| cares(v, dict, b, cx.cls@) ==> #[trigger] tot(final(recs)@, mark(v, dict, cx.codes@, b)) == tot(old(recs)@, mark(v, dict, cx.codes@, b))
@@ -666,20 +692,25 @@ fn choice_step(cx: &Class, idx: usize, t: &TrieN, at: &mut [u8; 16], recs: &mut 
     hide(multi_from); hide(on_board); hide(tot); hide(at_ok); hide(mark); hide(rec_ok);
     let ghost (cls, codes, cs, r0) = (cx.cls@, cx.codes@, cells_of(p), recs@);
     let ghost at0 = at@;
-    let here = &cx.cls[idx];
+    let spot = &cx.spots[idx];
+    let ghost here = cls[idx as int];
     assert(cx.pos@[idx as int] < cx.pos@.len());
-    let o = cx.pos[idx];
-    let base = cx.base[idx];
-    proof { used_cell(at0, p, codes, cx.pos@, idx as nat); }
+    let o = spot.pos as usize;
+    let base = spot.base as usize;
+    let ghost used0 = used;
+    let used = used | (1u32 << (idx as u32));
+    proof { used_cell(at0, p, codes, cx.pos@, idx as nat); bit_set(used0, idx as u32); }
+    let n = spot.lets as usize;
     let mut j = 0;
-    while j < here.len()
-        invariant cx.ok(), dict.len() <= u32::MAX, cls == cx.cls@, codes == cx.codes@, j <= here@.len(), *here == cls[idx as int], idx < cls.len(), o == cx.pos@[idx as int], o < 16, base == cx.base@[idx as int], at@ == at0, at0 == old(at)@, at_ok(at0, p, codes, cx.pos@), at0[o as int] == 0,
+    while j < n
+        invariant cx.ok(), dict.len() <= u32::MAX, cls == cx.cls@, codes == cx.codes@, j <= n == here@.len(), here == cls[idx as int], idx < cls.len(), spot_ok(*spot, cx.nbrs@[idx as int]@, here@, cx.pos@[idx as int], cx.base@[idx as int]), forall|c: nat| #[trigger] bit(used, c) == (cs.contains(c) || c == idx), o == cx.pos@[idx as int], o < 16, base == cx.base@[idx as int], at@ == at0, at0 == old(at)@, at_ok(at0, p, codes, cx.pos@), at0[o as int] == 0,
             cs == cells_of(p), !cs.contains(idx as nat), partial(p, cls), p.len() < cls.len(), trie_ok(*t, dict, word_of(p, cls)), recs_ok(recs@, dict, codes, cx.pos@),
             forall|v: spec_fn(Word) -> nat, b: Seq<nat>| cares(v, dict, b, cls) ==> #[trigger] tot(recs@, mark(v, dict, codes, b)) == tot(r0, mark(v, dict, codes, b))
                 + gain(on_board(p, b) && b[idx as int] < j, from_path(cx.nbrs@, cls, v, b, cs.push(idx as nat))),
         decreases here@.len() - j
     {
-        let l = here[j];
+        let l = spot.letter[j] as usize;
+        assert(l == here@[j as int]);
         let ghost r1 = recs@;
         let ghost x = (idx as nat, j as nat);
         let ghost q = p.push(x);
@@ -713,8 +744,9 @@ fn choice_step(cx: &Class, idx: usize, t: &TrieN, at: &mut [u8; 16], recs: &mut 
                     assert(base + j < codes.len());
                     at_push(at0, p, codes, cx.pos@, x, (base + j + 1) as u8);
                 }
+                proof { assert(used_ok(used, q)) by { assert forall|c: nat| #[trigger] bit(used, c) == cells_of(q).contains(c) by { let r = cells_of(q); assert(r[cs.len() as int] == idx); if cs.contains(c) { let i = choose|i: int| 0 <= i < cs.len() && cs[i] == c; assert(r[i] == c); } } } }
                 at[o] = (base + j + 1) as u8;
-                sum_step(cx, idx, kid, at, recs, Ghost(q), Ghost(dict));
+                sum_step(cx, idx, kid, used, at, recs, Ghost(q), Ghost(dict));
                 at[o] = 0;
                 assert(at@ =~= at0);
             }
@@ -733,6 +765,7 @@ fn choice_step(cx: &Class, idx: usize, t: &TrieN, at: &mut [u8; 16], recs: &mut 
             + gain(on_board(p, b), from_path(cx.nbrs@, cls, v, b, cs.push(idx as nat))) by { assert(b[idx as int] < cls[idx as int]@.len()); }
     }
 }
+proof fn no_or_one(m: u32, c: u32) requires c < 32 ensures (m >> c) & 1 == 0 || (m >> c) & 1 == 1 { assert((m >> c) & 1 == 0 || (m >> c) & 1 == 1) by (bit_vector); }
 // Every way of tracing out a word on some board in the class.
 fn find_paths(cx: &Class, t: &TrieN, Ghost(dict): Ghost<Dict>) -> (recs: Vec<Rec>)
     requires cx.ok(), dict.len() <= u32::MAX, trie_ok(*t, dict, seq![])
@@ -751,7 +784,8 @@ fn find_paths(cx: &Class, t: &TrieN, Ghost(dict): Ghost<Dict>) -> (recs: Vec<Rec
         decreases cls.len() - i
     {
         let ghost r1 = recs@;
-        choice_step(cx, i, t, &mut at, &mut recs, Ghost(p), Ghost(dict));
+        proof { no_bits(); }
+        choice_step(cx, i, t, 0, &mut at, &mut recs, Ghost(p), Ghost(dict));
         proof {
             assert(cells_of(p).push(i as nat) =~= seq![i as nat]);
             assert forall|v: spec_fn(Word) -> nat, b: Seq<nat>| cares(v, dict, b, cls) implies #[trigger] tot(recs@, mark(v, dict, codes, b)) == multi_upto(nv(cx.nbrs@), v, letters(cls, b), i as nat + 1) by {
@@ -764,7 +798,7 @@ fn find_paths(cx: &Class, t: &TrieN, Ghost(dict): Ghost<Dict>) -> (recs: Vec<Rec
     recs
 }
 // Number the (cell, letter) pairs. Paths have to fit in 16 bytes, so this gives up on classes
-// with more than 16 cells or 255 pairs.
+// with more than 16 cells or 255 pairs. It also wants at most 8 neighbors and 256 letters.
 fn number_letters<'a>(nbrs: &'a Vec<Vec<usize>>, cls: &'a Vec<Vec<usize>>, pos: &'a Vec<usize>) -> (r: Option<Class<'a>>)
     requires class_ok(nbrs@, cls@, pos@), forall|c: int| 0 <= c < pos@.len() ==> #[trigger] pos@[c] < pos@.len()
     ensures r is Some ==> r->0.ok() && r->0.nbrs == nbrs && r->0.cls == cls && r->0.pos == pos
@@ -796,7 +830,37 @@ fn number_letters<'a>(nbrs: &'a Vec<Vec<usize>>, cls: &'a Vec<Vec<usize>>, pos: 
         }
         c += 1;
     }
-    Some(Class { nbrs, cls, pos, base, codes })
+    let mut spots: Vec<Spot> = Vec::new();
+    c = 0;
+    while c < cls.len()
+        invariant c <= cls@.len() <= 16, base@.len() == cls@.len(), codes@.len() <= 255, class_ok(nbrs@, cls@, pos@), spots@.len() == c,
+            forall|x: int| 0 <= x < c ==> spot_ok(#[trigger] spots@[x], nbrs@[x]@, cls@[x]@, pos@[x], base@[x]),
+        decreases cls@.len() - c
+    {
+        assert(cls@[c as int]@.len() <= 32);
+        let spot = make_spot(&nbrs[c], &cls[c], pos[c], base[c])?;
+        spots.push(spot);
+        c += 1;
+    }
+    Some(Class { nbrs, cls, pos, base, codes, spots })
+}
+fn make_spot(near: &Vec<usize>, cls: &Vec<usize>, pos: usize, base: usize) -> (r: Option<Spot>)
+    requires cls@.len() <= 32
+    ensures r is Some ==> spot_ok(r->0, near@, cls@, pos, base)
+{
+    if near.len() > 8 || pos > 255 || base > 255 { return None; }
+    let mut s = Spot { pos: pos as u8, base: base as u8, nears: near.len() as u8, lets: cls.len() as u8, near: [0; 8], letter: [0; 32] };
+    let mut k = 0;
+    while k < near.len()
+        invariant k <= near@.len() <= 8, cls@.len() <= 32, s.pos == pos, s.base == base, s.nears == near@.len(), s.lets == cls@.len(), forall|i: int| 0 <= i < k ==> #[trigger] s.near@[i] == near@[i],
+        decreases near@.len() - k
+    { if near[k] > 255 { return None; } s.near[k] = near[k] as u8; k += 1; }
+    k = 0;
+    while k < cls.len()
+        invariant k <= cls@.len() <= 32, near@.len() <= 8, s.pos == pos, s.base == base, s.nears == near@.len(), s.lets == cls@.len(), forall|i: int| 0 <= i < near@.len() ==> #[trigger] s.near@[i] == near@[i], forall|i: int| 0 <= i < k ==> #[trigger] s.letter@[i] == cls@[i],
+        decreases cls@.len() - k
+    { if cls[k] > 255 { return None; } s.letter[k] = cls[k] as u8; k += 1; }
+    Some(s)
 }
 
 // ---------------------------------------------------------------------------

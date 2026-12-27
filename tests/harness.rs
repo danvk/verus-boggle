@@ -9,7 +9,7 @@ mod build;
 mod fastbuild;
 #[path = "../src/trees.rs"]
 mod trees;
-use arena::{force_node, Arena, W};
+use arena::{force_node, Arena};
 use build::*;
 use fastbuild::{break_class_fast, build_arena};
 use std::rc::Rc;
@@ -43,16 +43,17 @@ fn dump(s: &SumN, out: &mut String) {
 }
 // The same, for a node in an arena.
 fn dump_arena(ar: &Arena, s: u32, out: &mut String) {
-    let kids = |i: u32, n: u32| &ar.v[i as usize + 1..][..n as usize];
-    let mask = |k: &[W]| k.iter().map(|w| 1 << w.y).sum::<u32>();
+    let kids = |i: u32, mask: u32| {
+        let k = &ar.v[i as usize + 1..][..mask.count_ones() as usize];
+        assert!(k.iter().map(|w| 1 << w.y).sum::<u32>() == mask);
+        k
+    };
     let h = ar.v[s as usize];
-    let cells = kids(s, h.y % 64);
-    out.push_str(&format!("{} {} {}\n", h.y / 64, h.x, mask(cells)));
-    for c in cells {
+    out.push_str(&format!("{} {} {}\n", h.y >> 16, h.x, h.y & 0xffff));
+    for c in kids(s, h.y & 0xffff) {
         let h = ar.v[c.x as usize];
-        let letters = kids(c.x, h.y);
-        out.push_str(&format!("{} {}\n", h.x, mask(letters)));
-        for s in letters { dump_arena(ar, s.x, out); }
+        out.push_str(&format!("{} {}\n", h.x, h.y));
+        for s in kids(c.x, h.y) { dump_arena(ar, s.x, out); }
     }
 }
 fn check(what: &str, got: &str, file: &str) {
@@ -106,11 +107,11 @@ fn main() {
     check("arena tree without dedup", &dumped(&raw_ar, raw_root), &file("raw"));
     let (mut ar, fast) = build(true);
     check("arena tree with dedup", &dumped(&ar, fast), &file("tree"));
-    let (mut forced, mut scratch) = (String::new(), vec![]);
+    let mut forced = String::new();
     for l in 0..class[order[0]] {
-        let one = force_node(&mut ar, &mut scratch, fast, order[0] as u32, l as u32).unwrap();
+        let one = force_node(&mut ar, fast, order[0] as u32, l as u32).unwrap();
         dump_arena(&ar, one, &mut forced);
-        let two = force_node(&mut ar, &mut scratch, one, order[1] as u32, 0).unwrap();
+        let two = force_node(&mut ar, one, order[1] as u32, 0).unwrap();
         dump_arena(&ar, two, &mut forced);
     }
     check("arena forced trees", &forced, &file("forced"));

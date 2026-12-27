@@ -51,37 +51,37 @@ fn letter_sums(ar: &Arena, st: &Vec<u32>) -> (r: ([u32; 32], [u32; 32], u32))
             stack_bound_mono(all, (i + 1) as nat);
         }
         let h = ar.v[c as usize];
-        let n = h.y as usize;
-        let ghost ws = kw(ar.v@, c as nat, n as nat);
+        let ghost ws = kw(ar.v@, c as nat, ones(h.y));
+        proof { few_ones(h.y); }
         let ghost kids = ar.choice(c).kids;
         total = total + h.x;
-        let mut j = 0;
+        let (mut j, mut rest) = (c as usize + 1, h.y);
         let ghost mut f: nat = 0;
-        while j < n
-            invariant ar.ok(), ar.has_choice(c), j <= n <= 32, c + 1 + n <= ar.v@.len(), ws == kw(ar.v@, c as nat, n as nat), ws.len() == n, kids == ar.choice(c).kids, kids.len() == 32, lists(ws, ar.sums@, kids), split(ws, j as int, f), f <= 32,
+        while rest != 0
+            invariant ar.ok(), ar.has_choice(c), c < j, c + 1 + ones(h.y) <= ar.v@.len(), ws == kw(ar.v@, c as nat, ones(h.y)), ws.len() == ones(h.y) <= 32, kids == ar.choice(c).kids, kids.len() == 32, has(h.y, kids), left(h.y, rest, f), lists(ws, ar.sums@, kids), split(ws, j - c - 1, f), f <= 32,
                 cur.len() > 0, cur.drop_last() == pre, cur.last() == ar.choice(c), stack_bound(cur) <= u32::MAX,
                 forall|l: int| 0 <= l < 32 ==> #[trigger] lp@[l] == (if l < f { letter_points(cur, l as nat) } else { letter_points(pre, l as nat) }),
                 forall|l: int| 0 <= l < 32 ==> #[trigger] lb@[l] == (if l < f { letter_bound(cur, l as nat) } else { letter_bound(pre, l as nat) }),
-            decreases n - j
+            decreases rest
         {
-            let w = ar.v[c as usize + 1 + j];
+            let l = rest.trailing_zeros() as usize;
+            proof { let t = next_bit(h.y, rest, f); here(ws, ar.sums@, kids, h.y, j - c - 1, f, t); }
+            let w = ar.v[j];
             proof {
-                assert(w == ws[j as int]);
-                none_before(ws, ar.sums@, kids, j as int, f, w.y as nat);
-                split_next(ws, j as int, f, w.y as nat);
-                letters_skip(cur, f, w.y as nat);
+                assert(w == ws[j - c - 1]);
+                letters_skip(cur, f, l as nat);
                 sum_facts(*ar, w.x);
-                letter_bound_le(cur, w.y as nat);
-                assert(kid(cur.last(), w.y as nat) == Some(ar.sum(w.x)));
+                letter_bound_le(cur, l as nat);
+                assert(kid(cur.last(), l as nat) == Some(ar.sum(w.x)));
             }
             let s = ar.v[w.x as usize];
-            let l = w.y as usize;
-            lp[l] = lp[l] + s.y / 64;
+            lp[l] = lp[l] + (s.y >> 16);
             lb[l] = lb[l] + s.x;
-            proof { f = (w.y + 1) as nat; }
+            proof { f = l as nat + 1; }
             j += 1;
+            rest = rest & (rest - 1);
         }
-        proof { none_before(ws, ar.sums@, kids, j as int, f, 32); letters_skip(cur, f, 32); }
+        proof { nothing_left(h.y, kids, f); letters_skip(cur, f, 32); }
         i += 1;
     }
     proof { assert(all.take(i as int) =~= all); }
@@ -98,25 +98,23 @@ fn push_children(ar: &Arena, s: u32, stacks: &mut Vec<Vec<u32>>)
     let ghost cm = ar.choices@;
     let ghost kids = ar.sum(s).kids;
     proof { sum_facts(*ar, s); }
-    let n = (ar.v[s as usize].y % 64) as usize;
-    let ghost ws = kw(ar.v@, s as nat, n as nat);
-    let mut j = 0;
+    let cs = ar.v[s as usize].y & 0xffff;
+    let ghost ws = kw(ar.v@, s as nat, ones(cs));
+    proof { few_ones(cs); }
+    let (mut j, mut rest) = (s as usize + 1, cs);
     let ghost mut f: nat = 0;
-    while j < n
-        invariant j <= n <= 32, s + 1 + n <= ar.v@.len(), ws == kw(ar.v@, s as nat, n as nat), ws.len() == n, cm == ar.choices@, kids.len() == orig.len(), lists(ws, cm, kids), split(ws, j as int, f), f <= kids.len(),
+    while rest != 0
+        invariant s < j, s + 1 + ones(cs) <= ar.v@.len(), ws == kw(ar.v@, s as nat, ones(cs)), ws.len() == ones(cs) <= 32, cm == ar.choices@, kids.len() == orig.len(), has(cs, kids), left(cs, rest, f), lists(ws, cm, kids), split(ws, j - s - 1, f), f <= kids.len(),
             stacks@.len() == orig.len(), ss_valid(stacks@, cm), ss_valid(orig, cm),
             forall|x: int| 0 <= x < orig.len() ==> (#[trigger] stacks@[x])@ == orig[x]@ || (x < f && kids[x] is Some && stacks@[x]@.len() == orig[x]@.len() + 1 && orig[x]@.is_prefix_of(stacks@[x]@) && cm.contains_key(stacks@[x]@.last() as nat) && cm[stacks@[x]@.last() as nat] == kids[x]->0),
             forall|x: int| 0 <= x < orig.len() && (x >= f || kids[x] is None) ==> (#[trigger] stacks@[x])@ == orig[x]@,
             forall|x: int| 0 <= x < f && kids[x] is Some ==> (#[trigger] stacks@[x])@.len() == orig[x]@.len() + 1,
-        decreases n - j
+        decreases rest
     {
-        let w = ar.v[s as usize + 1 + j];
         let ghost before = stacks@;
-        proof {
-            assert(w == ws[j as int]);
-            none_before(ws, cm, kids, j as int, f, w.y as nat);
-            split_next(ws, j as int, f, w.y as nat);
-        }
+        proof { let t = next_bit(cs, rest, f); here(ws, cm, kids, cs, j - s - 1, f, t); }
+        let w = ar.v[j];
+        assert(w == ws[j - s - 1]);
         stacks[w.y as usize].push(w.x);
         proof {
             let c = w.y as int;
@@ -127,9 +125,10 @@ fn push_children(ar: &Arena, s: u32, stacks: &mut Vec<Vec<u32>>)
             f = (w.y + 1) as nat;
         }
         j += 1;
+        rest = rest & (rest - 1);
     }
     proof {
-        none_before(ws, cm, kids, j as int, f, kids.len());
+        nothing_left(cs, kids, f);
         let want = push(ssv(orig, cm), ar.sum(s));
         assert forall|x: int| 0 <= x < orig.len() implies #[trigger] ssv(stacks@, cm)[x] == want[x] by {
             assert(stacks@[x]@.len() >= 0);
@@ -176,7 +175,7 @@ fn cut_back(stacks: &mut Vec<Vec<u32>>, sizes: &[usize; 32], Ghost(before): Ghos
 }
 // Pick letter l on every node in st, pushing the children of what's there.
 fn push_letter_kids(ar: &Arena, st: &Vec<u32>, l: u32, stacks: &mut Vec<Vec<u32>>, Ghost(sp): Ghost<Stacks>, Ghost(sst): Ghost<Seq<Choice>>, Ghost(pos): Ghost<Seq<nat>>, Ghost(d): Ghost<nat>)
-    requires ar.ok(), ar.cells@ == old(stacks)@.len() == pos.len(), st_valid(st@, ar.choices@), stv(st@, ar.choices@) == sst, ss_valid(old(stacks)@, ar.choices@), ssv(old(stacks)@, ar.choices@) == sp,
+    requires ar.ok(), l < 32, ar.cells@ == old(stacks)@.len() == pos.len(), st_valid(st@, ar.choices@), stv(st@, ar.choices@) == sst, ss_valid(old(stacks)@, ar.choices@), ssv(old(stacks)@, ar.choices@) == sp,
         stacks_wf(sp, ar.cells@), stacks_orderly(sp, pos, d + 1), forall|i: int| 0 <= i < sst.len() ==> cwf(#[trigger] sst[i], ar.cells@) && corderly(sst[i], pos, d),
     ensures ss_valid(final(stacks)@, ar.choices@), ssv(final(stacks)@, ar.choices@) == push_letter(sp, sst, l as nat), stacks_wf(ssv(final(stacks)@, ar.choices@), ar.cells@), stacks_orderly(ssv(final(stacks)@, ar.choices@), pos, d + 1),
         final(stacks)@.len() == old(stacks)@.len(), forall|x: int| 0 <= x < old(stacks)@.len() ==> old(stacks)@[x]@.is_prefix_of(#[trigger] final(stacks)@[x]@),
@@ -187,7 +186,7 @@ fn push_letter_kids(ar: &Arena, st: &Vec<u32>, l: u32, stacks: &mut Vec<Vec<u32>
     let mut i = 0;
     assert(sst.take(0) =~= Seq::empty());
     while i < st.len()
-        invariant ar.ok(), cm == ar.choices@, ar.cells@ == n, i <= st@.len(), stv(st@, cm) == sst, st_valid(st@, cm), stacks@.len() == n, before.len() == n, ss_valid(stacks@, cm), pos.len() == n,
+        invariant ar.ok(), l < 32, cm == ar.choices@, ar.cells@ == n, i <= st@.len(), stv(st@, cm) == sst, st_valid(st@, cm), stacks@.len() == n, before.len() == n, ss_valid(stacks@, cm), pos.len() == n,
             forall|i: int| 0 <= i < sst.len() ==> cwf(#[trigger] sst[i], n) && corderly(sst[i], pos, d),
             ssv(stacks@, cm) == push_letter(sp, sst.take(i as int), l as nat), stacks_wf(ssv(stacks@, cm), n), stacks_orderly(ssv(stacks@, cm), pos, d + 1),
             forall|x: int| 0 <= x < n ==> before[x]@.is_prefix_of(#[trigger] stacks@[x]@),
@@ -384,7 +383,7 @@ fn bound_rest(ar: &Arena, tree: u32, d: usize, order: &Vec<usize>, class: &Vec<u
     let ghost len0 = out@.len() as int;
     proof { sum_facts(*ar, tree); }
     let h = ar.v[tree as usize];
-    let points = h.y / 64;
+    let points = h.y >> 16;
     let mut stacks: Vec<Vec<u32>> = Vec::new();
     while stacks.len() < order.len()
         invariant stacks@.len() <= order@.len(), forall|c: int| 0 <= c < stacks@.len() ==> (#[trigger] stacks@[c])@.len() == 0,
@@ -409,12 +408,12 @@ fn bound_rest(ar: &Arena, tree: u32, d: usize, order: &Vec<usize>, class: &Vec<u
         }
     }
 }
-fn attack_tree(ar: &mut Arena, scratch: &mut Vec<W>, tree: u32, d: usize, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, switchover: u32, choices: &mut Vec<usize>, out: &mut Vec<Found>, Ghost(pos): Ghost<Seq<nat>>) -> (ok: bool)
+fn attack_tree(ar: &mut Arena, tree: u32, d: usize, order: &Vec<usize>, class: &Vec<usize>, cutoff: u32, switchover: u32, choices: &mut Vec<usize>, out: &mut Vec<Found>, Ghost(pos): Ghost<Seq<nat>>) -> (ok: bool)
     requires
         is_order(order@, pos), class@.len() == order@.len(), d <= order@.len(), forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
         old(ar).ok(), old(ar).cells@ == order@.len(), old(ar).has_sum(tree), orderly(old(ar).sum(tree), pos, d as nat),
         old(choices)@.len() == order@.len(), forall|c: int| 0 <= c < pos.len() && pos[c] < d ==> #[trigger] old(choices)@[c] < class@[c],
-    ensures ok ==> final(ar).same(*old(ar)) && final(scratch)@ == old(scratch)@,
+    ensures ok ==> final(ar).ok() && grows(*old(ar), *final(ar)) && final(ar).same(*old(ar)),
         ok ==> final(choices)@.len() == old(choices)@.len() && forall|c: int| 0 <= c < pos.len() && pos[c] < d ==> #[trigger] final(choices)@[c] == old(choices)@[c],
         ok ==> extends(final(out)@, old(out)@),
         ok ==> tree_exact(final(out)@, old(out)@.len() as int, old(ar).sum(tree), old(choices)@, pos, d as nat, class@, cutoff as nat),
@@ -438,21 +437,21 @@ fn attack_tree(ar: &mut Arena, scratch: &mut Vec<W>, tree: u32, d: usize, order:
     }
     let cell = order[d];
     let next = d + 1;
-    let tip = ar.v.len();
+    let tip = ar.tip;
     let mut l: usize = 0;
     while l < class[cell]
         invariant
             is_order(order@, pos), class@.len() == n, n == order@.len(), d < n, next == d + 1, cell == order@[d as int], cell < n, l <= class@[cell as int],
             forall|c: int| 0 <= c < class@.len() ==> #[trigger] class@[c] <= 32,
-            n <= 32, ar.ok(), ar.same(ar0), scratch@ == old(scratch)@, tip == ar.v@.len(), ar.cells@ == n, ar0 == *old(ar), ar.has_sum(tree), t == ar.sum(tree), wf(t, n), orderly(t, pos, d as nat),
+            n <= 32, ar0.ok(), ar.ok(), grows(ar0, *ar), ar.same(ar0), tip == ar.tip, ar.cells@ == n, ar0 == *old(ar), ar.has_sum(tree), t == ar.sum(tree), wf(t, n), orderly(t, pos, d as nat),
             choices@.len() == n, ch0.len() == n, forall|c: int| 0 <= c < n && pos[c] < d ==> #[trigger] choices@[c] == ch0[c], forall|c: int| 0 <= c < n && pos[c] < d ==> #[trigger] ch0[c] < class@[c],
             extends(out@, out0), tree_exact(out@, out0.len() as int, t, ch0, pos, d as nat, class@, cutoff as nat),
             forall|b: Seq<nat>| tree_wants(b, t, ch0, pos, d as nat, class@, cutoff as nat) && b[cell as int] < l ==> #[trigger] listed(out@, out0.len() as int, b),
         decreases class@[cell as int] - l
     {
-        let ghost out1 = out@;
-        let sub = match force_node(ar, scratch, tree, cell as u32, l as u32) { None => { return false; } Some(sub) => sub };
-        let ghost u = ar.sum(sub);
+        let ghost (out1, ar1) = (out@, *ar);
+        let sub = match force_node(ar, tree, cell as u32, l as u32) { None => { return false; } Some(sub) => sub };
+        let ghost (u, ar2) = (ar.sum(sub), *ar);
         choices.set(cell, l);
         let ghost ch1 = choices@;
         proof {
@@ -462,12 +461,10 @@ fn attack_tree(ar: &mut Arena, scratch: &mut Vec<W>, tree: u32, d: usize, order:
             force_orderly(t, cell as int, l as int, pos, n);
             assert forall|c: int| 0 <= c < n && pos[c] < d + 1 implies #[trigger] ch1[c] < class@[c] by { if pos[c] == d { assert(order@[pos[c] as int] == c); } else { assert(ch0[c] < class@[c]); } }
         }
-        let ok = attack_tree(ar, scratch, sub, next, order, class, cutoff, switchover, choices, out, Ghost(pos));
+        let ok = attack_tree(ar, sub, next, order, class, cutoff, switchover, choices, out, Ghost(pos));
         if !ok { return false; }
-        ar.v.truncate(tip);
-        ar.sums = Ghost(ar0.sums@);
-        ar.choices = Ghost(ar0.choices@);
-        assert(ar.v@ =~= ar0.v@);
+        proof { grows_trans(ar0, ar1, ar2); grows_trans(ar0, ar2, *ar); }
+        rewind(ar, tip, Ghost(ar0));
         proof {
             // A board with letter l here is wanted from the forced tree exactly when it's wanted from this one.
             assert forall|b: Seq<nat>| b.len() == n && b[cell as int] == l as nat implies
@@ -520,8 +517,7 @@ pub fn break_tree(ar: &mut Arena, tree: u32, order: &Vec<usize>, class: &Vec<usi
     let mut choices = zeros(order.len());
     let ghost ch0 = choices@;
     let ghost t = ar.sum(tree);
-    let mut scratch: Vec<W> = Vec::new();
-    if !attack_tree(ar, &mut scratch, tree, 0, order, class, cutoff, switchover, &mut choices, &mut out, Ghost(pos)) { return None; }
+    if !attack_tree(ar, tree, 0, order, class, cutoff, switchover, &mut choices, &mut out, Ghost(pos)) { return None; }
     proof {
         assert forall|b: Seq<nat>| in_class(b, class@) && score(t, b) >= cutoff implies #[trigger] listed(out@, 0, b) by {
             assert(tree_wants(b, t, ch0, pos, 0, class@, cutoff as nat));
